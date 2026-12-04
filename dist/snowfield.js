@@ -68,12 +68,14 @@ vec3 powder(vec2 p, float facing, float shadow, float compact, float depth) {
   float fine = clamp(resolution.y / 800., .43, 1.);
   float grain = (speck - .5) * .055 + (powder - .5) * .037
                + (crystals - .5) * fine * .031 + (clump - .5) * .025;
-  float glitter = smoothstep(.78, .97, crystals) * smoothstep(.69, .9, speck);
+  float glitter = smoothstep(.78, .96, crystals) * smoothstep(.69, .86, speck);
+  float facets = smoothstep(.82, .97, noise(p * 191. + vec2(31.7, 9.)));
+  glitter += facets * smoothstep(.61, .88, powder) * .75;
   float direct = smoothstep(.02, .86, facing) * (1. - shadow * .88);
   vec3 lit = mix(skyLight, sunLight, .14 + .86 * direct);
   lit *= 1. - compact * mix(.069, .25, shadow) - depth * .10;
   lit += grain * mix(1., .44, compact);
-  lit += glitter * (.17 + .15 * direct) * (1. - .85 * compact);
+  lit += vec3(.81, .94, 1.) * glitter * (.28 + .30 * direct) * (1. - .85 * compact);
   return lit;
 }
 
@@ -160,7 +162,7 @@ void main() {
       shadow = max(shadow, occlusion / falloff);
     }
     float contact = length(p - ball.xy) / radius;
-    shadow = max(shadow, .51 * (1. - smoothstep(.28, 1.07, contact)));
+    shadow = max(shadow, .81 * (1. - smoothstep(.23, 1.16, contact)));
   }
   vec3 snow = powder(p, facing, shadow, compact, smoothstep(.011, .057, -dent));
   if (nearest >= 0) {
@@ -177,7 +179,10 @@ void main() {
     snow = powder(skin, max(0., dot(roughNormal, light)), .28 * (1. - smoothstep(-.73, .35, n.z)),
                   .18 - snowCap * .15, .0);
     float packing = noise(skin * 89.) + noise(skin.yx * 168.) * .54 - .77;
-    snow += packing * (.087 + rough * .09) + snowCap * .06;
+    float sphereDiffuse = smoothstep(.05, .94, dot(n, light));
+    float lower = 1. - smoothstep(-.78, .14, n.z);
+    snow *= .74 + sphereDiffuse * .24 - lower * .14;
+    snow += packing * (.106 + rough * .11) + snowCap * .06;
   }
   color = vec4(snow, 1.);
 }`;
@@ -371,16 +376,25 @@ export class SnowField {
           const across = u * tangentY - v * tangentX;
           const along = u * tangentX + v * tangentY;
           const oval = Math.hypot(across, along * 1.37);
-          const strength = 1 - smoothstep(.2, .98, oval);
-          if (strength > 0) next = Math.round(mix(current, EMPTY, strength * .98));
-
+          const strength = 1 - smoothstep(.24, .97, oval);
+          if (strength > 0) {
+            const furrow = .5 + .5 * Math.sin((column * tangentY - row * tangentX) * .38 + clump * .27);
+            const level = EMPTY - 2 - Math.round(furrow * 2 + clump);
+            next = Math.round(mix(current, level, strength * depth * .93));
+          } else if (oval < 1.51 && current >= EMPTY) {
+            const edge = smoothstep(.91, 1.20, oval) * (1 - smoothstep(1.20, 1.51, oval));
+            const broad = noise(column * .067, row * .054);
+            const deposit = Math.abs(across) > .62 ? 2 + broad * 8 + clump * 2 : broad * 2;
+            next = Math.max(current, EMPTY + Math.round(deposit * edge * depth));
+          }
         } else if (d < 1) {
           const roof = Math.max(0, 1 - d * d);
           const depression = mask ? smoothstep(0, .68, roof) : Math.pow(roof, .79);
           next = Math.min(current, EMPTY - Math.round(depression * depth * (36 + 4 * grain + 7 * clump)));
         } else if (d < 1.46 && current >= EMPTY && depth > .32) {
-          const rim = smoothstep(.93, 1.16, d) * (1 - smoothstep(1.16, 1.45, d));
-          next = Math.max(current, EMPTY + Math.round(rim * depth * (3 + clump * 12 + grain * 7)));
+          const ruffle = clump * .093;
+          const rim = smoothstep(.94, 1.11 + ruffle, d) * (1 - smoothstep(1.14 + ruffle, 1.47, d));
+          next = Math.max(current, EMPTY + Math.round(rim * depth * (5 + clump * 20 + grain * 7)));
         }
         this.pixels[index] = next;
       }
@@ -425,7 +439,7 @@ const normalized = (x, y, z) => {
 
 export const LIGHTS = {
   sun: { sky: [.51, .655, .824], sun: [.992, .982, .949], direction: normalized(-.66, .59, .57) },
-  cloud: { sky: [.69, .735, .79], sun: [.947, .953, .975], direction: normalized(-.32, .42, .86) },
+  cloud: { sky: [.49, .572, .67], sun: [.799, .838, .883], direction: normalized(-.38, .49, .77) },
   dusk: { sky: [.545, .493, .662], sun: [1.0, .863, .72], direction: normalized(-.84, .42, .36) },
   moon: { sky: [.215, .282, .438], sun: [.618, .728, .902], direction: normalized(.62, .52, .53) }
 };

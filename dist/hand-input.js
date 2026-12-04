@@ -1,4 +1,4 @@
-import { PinchGesture } from './gestures.js?v=7';
+import { PinchGesture, mapIndex } from './gestures.js?v=10';
 
 const CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
@@ -72,7 +72,6 @@ export class HandInput {
   drop(track) {
     track.pinch.clear();
     if (track.sweeping) this.actions.end(track.id);
-    if (track.attracting) this.actions.release(track.id);
   }
 
   match(hands, tags) {
@@ -93,14 +92,13 @@ export class HandInput {
     for (let i = 0; i < hands.length; i++) {
       if (!next[i]) {
         const id = 'hand' + ++this.serial;
-        next[i] = {
-          id, palm: null, sweeping: false, attracting: false, openSince: null,
-          pinch: new PinchGesture({
-            begin: (p) => this.actions.begin(id, p),
-            extend: (p) => this.actions.move(id, p),
-            end: () => this.actions.end(id)
-          })
-        };
+        const track = { id, palm: null, sweeping: false, openSince: null };
+        track.pinch = new PinchGesture({
+          begin: (p) => track.mode === 'magic' ? this.actions.attract(id, p) : this.actions.begin(id, p),
+          extend: (p) => track.mode === 'magic' ? this.actions.attract(id, p) : this.actions.move(id, p),
+          end: () => track.mode === 'magic' ? this.actions.release(id) : this.actions.end(id)
+        });
+        next[i] = track;
       }
       next[i].wrist = hands[i][0];
       next[i].label = tags[i];
@@ -109,7 +107,7 @@ export class HandInput {
     return next;
   }
 
-  accept(result, time, aspect, mode, dual) {
+  accept(result, time, aspect, mode) {
     const hands = result.landmarks;
     const tracks = this.match(hands, (result.handedness ?? []).map(entry => entry[0]?.categoryName));
     const meas = hands.map((hand, i) => {
@@ -122,54 +120,61 @@ export class HandInput {
         ? { x: previous.x + (current.x - previous.x) * .52, y: previous.y + (current.y - previous.y) * .52 }
         : current;
       const palmLength = Math.max(.026, distance(hand[0], hand[9]));
-      const extended = [8, 12, 16, 20].filter(tip =>
+      const fingers = [8, 12, 16, 20].map(tip =>
         distance(hand[tip], hand[0]) > distance(hand[tip - 2], hand[0]) + palmLength * .21
-      ).length;
-      const open = extended >= 3 && distance(hand[4], hand[8]) > palmLength * .36;
+      );
+      const extended = fingers.filter(Boolean).length;
+      const open = extended === 4 && distance(hand[4], hand[8]) > palmLength * .40;
+      const victory = fingers[0] && fingers[1] && !fingers[2] && !fingers[3]
+        && distance(hand[8], hand[12]) > palmLength * .25;
+      if (victory) track.vSince ??= time;
+      else track.vSince = null;
       if (open) track.openSince ??= time;
       else track.openSince = null;
       track.palm = smooth;
       return { point: smooth, rawPalm, dx: previous ? smooth.x - previous.x : 0, dy: previous ? smooth.y - previous.y : 0,
         stable: !!previous && step < .23, open: track.openSince !== null && time - track.openSince >= 48,
+        victory: track.vSince !== null && time - track.vSince >= 88,
         grip: extended <= 2 || distance(hand[4], hand[8]) < palmLength * .29, palmLength };
     });
     const hasPair = mode === 'ball' && hands.length === 2;
     if (mode === 'ball') this.pair(hasPair ? meas : null);
     // Keep the same primary hand if the detector changes its result ordering.
     const primary = [...tracks].sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)))[0];
+    const cursors = [];
     for (let i = 0; i < tracks.length; i++) {
       const track = tracks[i];
       const hand = meas[i];
-      const usablePinch = mode === 'draw' && (dual || track === primary)
-        || mode === 'stamp' && track === primary
-        || mode === 'ball' && !hasPair && !this.gather && track === primary;
+      const sweepMotion = hand.open && hand.stable && !this.gather?.forming
+        && Math.abs(hand.dx) > .0036 && Math.abs(hand.dx) > Math.abs(hand.dy) * 1.23;
+      if (sweepMotion) track.sweepAt = time;
+      const sweeping = hand.open && hand.stable && !this.gather?.forming && time - (track.sweepAt ?? -999) < 140;
+      if (sweeping) {
+        track.pinch.clear();
+        if (!track.sweeping) this.actions.begin(track.id, hand.point, 'erase');
+        else this.actions.move(track.id, hand.point);
+        track.sweeping = true;
+      } else if (track.sweeping) {
+        this.actions.end(track.id);
+        track.sweeping = false;
+      }
+
+      const snow = hand.victory && hand.stable && track === primary && mode === 'snow';
+      if (snow) this.actions.weather(hand.dx, hand.dy);
+      track.mode = mode;
+      const usablePinch = !sweeping && !hand.victory && (mode === 'draw'
+        || (mode === 'stamp' && track === primary)
+        || (mode === 'ball' && !hasPair && !this.gather && track === primary)
+        || mode === 'magic');
       if (usablePinch) track.pinch.accept(hands[i], time, aspect);
       else track.pinch.clear();
 
-      if (mode === 'erase') {
-        const canSweep = hand.open && hand.stable;
-        if (canSweep && Math.abs(hand.dx) > .004 && (!track.sweeping || Math.abs(hand.dx) > Math.abs(hand.dy) * .56)) {
-          if (!track.sweeping) this.actions.begin(track.id, hand.point);
-          else this.actions.move(track.id, hand.point);
-          track.sweeping = true;
-        } else if (!canSweep && track.sweeping) {
-          this.actions.end(track.id);
-          track.sweeping = false;
-        }
-      }
-      if (mode === 'snow' && track === primary && hand.open && hand.stable) {
-        this.actions.weather(hand.dx, hand.dy);
-      }
-      if (mode === 'magic') {
-        if (hand.open && hand.stable) {
-          this.actions.attract(track.id, hand.point);
-          track.attracting = true;
-        } else if (track.attracting) {
-          this.actions.release(track.id);
-          track.attracting = false;
-        }
-      }
+      const tip = track.pinch.smoothed ?? mapIndex(hands[i][8]);
+      const point = sweeping || snow ? hand.point : tip;
+      cursors.push({ ...point, id: track.id, primary: track === primary,
+        state: sweeping ? 'sweep' : snow ? 'weather' : track.pinch.drawing ? 'down' : 'ready' });
     }
+    return cursors;
   }
 
   pair(pair) {
