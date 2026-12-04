@@ -1,12 +1,13 @@
-import { cropBounds, renderPostcard } from './postcard.js?v=16';
-import { SnowField, LIGHTS } from './snowfield.js?v=16';
-import { CameraTracking } from './gestures.js?v=16';
-import { HandInput, HandPreview } from './hand-input.js?v=16';
-import { STAMPS } from './stamps.js?v=16';
-import { Aim } from './aim.js?v=16';
-import { SnowSound } from './sound.js?v=16';
-import { World, STEP, SWEEP_RADIUS } from './world.js?v=16';
-import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=16';
+import { StraightStroke } from './straight-stroke.js?v=18';
+import { cropBounds, renderPostcard } from './postcard.js?v=18';
+import { SnowField, LIGHTS } from './snowfield.js?v=18';
+import { CameraTracking, DEFAULT_HAND_RANGE, handRange } from './gestures.js?v=18';
+import { HandInput, HandPreview } from './hand-input.js?v=18';
+import { STAMPS } from './stamps.js?v=18';
+import { Aim } from './aim.js?v=18';
+import { SnowSound } from './sound.js?v=18';
+import { World, STEP, SWEEP_RADIUS } from './world.js?v=18';
+import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=18';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('snow');
@@ -15,6 +16,7 @@ const cameraButton = byId('camera');
 const cameraStatus = byId('camera-status');
 const errorMessage = byId('render-error');
 const dock = byId('dock');
+const freezeButton = byId('freeze-light');
 const panels = [...document.querySelectorAll('[data-panel]')];
 const toolButtons = [...document.querySelectorAll('[data-tool]')];
 const interactionTools = new Set(['draw', 'stamp', 'ball', 'erase', 'snow', 'magic']);
@@ -26,6 +28,10 @@ const sound = new SnowSound();
 const cardSource = document.createElement('canvas');
 const cardPreview = byId('card-preview');
 const cardCrop = { x: .5, y: .5 };
+const lineGuides = new Map();
+const settledLines = new Map();
+let frozenCard = false;
+let assistEnabled = true;
 let cardDrag = null;
 const playSound = (type, strength, id) => sound.play(type, strength, id);
 const preview = new HandPreview(byId('hand-video'), byId('hand-bones'));
@@ -36,7 +42,7 @@ const hints = {
   ball: ['在空雪地按住拖动抓雪，来回揉圆，松开放下。按住雪球可推滚。', '双手慢慢靠拢抓雪，反复合拢和分开揉大，张开双手向外分开便可放下。单手捏合可推滚。'],
   erase: ['按住并扫过笔迹或印章。', '在雪地上张开手掌横扫，使用任何工具时都可触发。'],
   snow: ['拖动滑块或在雪地拖动，调整雪势。', '在雪花工具里比 V，上下调雪量，左右调风向，移动快慢改变雪速。'],
-  magic: ['按住拖动仙女棒，在雪地上方画出光轨。', '捏合点亮仙女棒，挥动留下暖白光轨，松开熄灭。']
+  magic: ['按住拖动仙女棒，在雪地上方画出光轨。', '捏合点亮仙女棒，挥动留下金色光轨，松开熄灭。']
 };
 
 let field, live, initialBounds;
@@ -56,7 +62,9 @@ let handCursors = [];
 let mouse = null;
 let cameraState = 'off';
 let previewOpen = true;
-let handCount = -1;
+let rangeOpen = false;
+let cameraArea = DEFAULT_HAND_RANGE;
+let lastHandStatus = '';
 let statusTimer = 0;
 let noticeTimer = 0;
 let lastTick = null;
@@ -67,31 +75,33 @@ let cachedBallCount = -1;
 const hands = new HandInput({
   begin: (id, point, tool = mode) => actionAt('begin', id, point, { mode: tool, key: stamp, width: toolWidth(tool) }),
   move: (id, point) => actionAt('move', id, point),
-  end: (id) => issue({ t: 'end', id }),
+  end: (id) => finishLine('end', id),
   gather: (point) => actionAt('gather', null, point),
   knead: (point, force) => actionAt('knead', null, point, { force }),
   place: () => issue({ t: 'place' }),
   weather: (dx, dy) => changeWeatherByGesture(dx, dy),
   attract: (id, point) => actionAt('attract', id, point),
-  release: (id) => issue({ t: 'release', id })
+  release: (id) => finishLine('release', id)
 });
 
 const tracking = new CameraTracking(
   byId('hand-video'),
   (result, time, aspect) => {
     preview.draw(result.landmarks);
-    updateHandCount(result.landmarks.length);
+    updateHandStatus(result.landmarks);
     if (!playback && panel !== 'reset' && !mouse && errorMessage.hidden) {
-      handCursors = hands.accept(result, time, aspect, mode);
+      handCursors = hands.accept(result, time, aspect, mode, cameraArea);
       updateAim();
     }
   },
   () => {
     hands.reset();
     handCursors = [];
+    lineGuides.clear();
+    settledLines.clear();
     updateAim();
     preview.draw([]);
-    updateHandCount(0);
+    updateHandStatus([]);
   },
   (error) => {
     setCameraState('off');
@@ -118,8 +128,34 @@ function issue(command) {
 }
 
 function actionAt(t, id, point, options = {}) {
-  const world = field.point(point.x, point.y);
+  if (t === 'begin') {
+    lineGuides.delete(id);
+    settledLines.delete(id);
+  }
+  if (assistEnabled && (t === 'begin' && options.mode === 'draw' || t === 'attract' && !lineGuides.has(id))) {
+    lineGuides.set(id, new StraightStroke(point, canvas.clientWidth / Math.max(1, canvas.clientHeight)));
+    settledLines.delete(id);
+  }
+  const guide = lineGuides.get(id);
+  const adjusted = guide ? guide.follow(point) : point;
+  const world = field.point(adjusted.x, adjusted.y);
   issue({ t, id, x: round(world.x), y: round(world.y), ...options });
+}
+
+function finishLine(type, id) {
+  const guide = lineGuides.get(id);
+  if (guide && id !== 'mouse') settledLines.set(id, { guide, until: performance.now() + 125 });
+  lineGuides.delete(id);
+  issue({ t: type, id });
+}
+
+function alignHandCursor(cursor) {
+  const active = lineGuides.get(cursor.id);
+  if (active && (cursor.state === 'down' || cursor.state === 'lost')) return { ...cursor, ...active.point };
+  const recent = settledLines.get(cursor.id);
+  if (!recent || recent.until < performance.now()) return cursor;
+  const gap = Math.hypot(cursor.x - recent.guide.lastPoint.x, cursor.y - recent.guide.lastPoint.y);
+  return gap < .003 && cursor.state === 'ready' ? { ...cursor, ...recent.guide.point } : cursor;
 }
 
 function tick(time) {
@@ -148,6 +184,7 @@ function tick(time) {
       }
     }
     (playback?.world ?? live).drawOverlay();
+    syncFreezeButton();
     if (exporter) {
       if (field.frame) {
         cancelAnimationFrame(field.frame);
@@ -177,6 +214,15 @@ function connect() {
     tool.type = 'button';
     tool.addEventListener('click', () => selectTool(tool.dataset.tool));
   }
+  const switches = [...document.querySelectorAll('[data-line-assist]')];
+  for (const toggle of switches) {
+    toggle.addEventListener('change', () => {
+      endInputs();
+      assistEnabled = toggle.checked;
+      for (const other of switches) other.checked = assistEnabled;
+    });
+  }
+  freezeButton.addEventListener('click', freezeLight);
   const width = byId('brush-width');
   width.addEventListener('input', () => {
     brushWidth = Number(width.value) / 100;
@@ -211,15 +257,7 @@ function connect() {
     input.addEventListener('input', () => setWeather(input.dataset.weather, Number(input.value)));
   }
   for (const button of document.querySelectorAll('[data-works]')) {
-    button.addEventListener('click', () => {
-      const type = button.dataset.works;
-      byId('works-image').hidden = type !== 'image';
-      byId('works-record').hidden = type !== 'record';
-      if (type === 'image') refreshCard();
-      for (const option of document.querySelectorAll('[data-works]')) {
-        option.setAttribute('aria-pressed', String(option === button));
-      }
-    });
+    button.addEventListener('click', () => selectWorks(button.dataset.works));
   }
   byId('undo').addEventListener('click', undo);
   byId('confirm-reset').addEventListener('click', () => {
@@ -231,7 +269,7 @@ function connect() {
   connectCard();
   byId('save-image').addEventListener('click', () => {
     const theme = byId('card-frame').value;
-    const snapshot = theme === 'none' ? null : cardSource;
+    const snapshot = theme === 'none' && !frozenCard ? null : cardSource;
     if (!snapshot) {
       field.render();
       live.drawOverlay();
@@ -251,6 +289,17 @@ function connect() {
     previewOpen = !previewOpen;
     syncPreview();
   });
+  byId('range-toggle').addEventListener('click', () => {
+    rangeOpen = !rangeOpen;
+    if (rangeOpen) previewOpen = true;
+    syncPreview();
+  });
+  byId('hand-range').addEventListener('input', event => {
+    endInputs();
+    cameraArea = Number(event.currentTarget.value) / 100;
+    syncCameraFrame();
+  });
+  syncCameraFrame();
   canvas.addEventListener('pointerdown', pointerDown);
   canvas.addEventListener('pointermove', pointerMove);
   canvas.addEventListener('pointerleave', () => {
@@ -353,13 +402,41 @@ function selectTool(tool) {
 
 function setPanel(name) {
   panel = name;
-  if (name === 'works' && !byId('works-image').hidden) refreshCard();
+  if (name !== 'works') frozenCard = false;
+  if (name === 'works' && !byId('works-image').hidden) refreshCard(!frozenCard);
+  syncFreezeButton();
   for (const element of panels) element.hidden = element.dataset.panel !== name;
   for (const button of toolButtons) {
     const tool = button.dataset.tool;
     button.setAttribute('aria-expanded', String(tool === name));
     if (interactionTools.has(tool)) button.setAttribute('aria-pressed', String(tool === mode));
   }
+}
+
+function selectWorks(type, redraw = true) {
+  byId('works-image').hidden = type !== 'image';
+  byId('works-record').hidden = type !== 'record';
+  for (const option of document.querySelectorAll('[data-works]')) {
+    option.setAttribute('aria-pressed', String(option.dataset.works === type));
+  }
+  if (redraw && type === 'image') refreshCard(!frozenCard);
+}
+
+function syncFreezeButton() {
+  freezeButton.hidden = mode !== 'magic' || !!playback || !errorMessage.hidden
+    || (panel !== null && panel !== 'magic') || !live.lightTrails.some(trail => trail.points.length > 1);
+}
+
+function freezeLight() {
+  if (freezeButton.hidden) return;
+  field.render();
+  live.drawOverlay();
+  composite(cardSource, field, effects);
+  endInputs();
+  frozenCard = true;
+  selectWorks('image', false);
+  setPanel('works');
+  say('光轨已定格，可以保存图片或制作许愿卡。');
 }
 
 function refreshCard(snapshot = true) {
@@ -414,7 +491,9 @@ function updateAim() {
   if (!field) return;
   const blocked = playback || panel === 'reset' || panel === 'works' || panel === 'light';
   const selected = mode === 'erase' ? (mouse?.point ?? hoverPoint) : null;
-  const cursors = handCursors.length ? handCursors : selected ? [{ ...selected, state: 'sweep' }] : [];
+  const cursors = handCursors.length ? handCursors.map(alignHandCursor) : selected ? [{ ...selected, state: 'sweep' }] : [];
+  const now = performance.now();
+  for (const [id, entry] of settledLines) if (entry.until < now) settledLines.delete(id);
   const footprint = field.sweepFootprint(SWEEP_RADIUS * sweepWidth);
   aim.hands(playback ? [] : cursors, brushWidth, mode === 'draw', footprint);
   const primary = handCursors.find(cursor => cursor.primary && cursor.state === 'ready');
@@ -481,9 +560,10 @@ async function startCamera() {
   try {
     if (!await tracking.start()) return;
     previewOpen = true;
+    rangeOpen = false;
     syncPreview();
     setCameraState('on');
-    updateHandCount(0);
+    updateHandStatus([]);
     sayCamera('食指定位，捏合落笔，松开抬笔。');
   } catch (error) {
     if (cameraState !== 'loading') return;
@@ -505,14 +585,33 @@ function stopCamera() {
   sayCamera('');
 }
 
-function updateHandCount(count) {
-  if (count === handCount) return;
-  handCount = count;
-  byId('hands-status').textContent = count ? '已识别 ' + count + ' 只手' : '等待手部进入画面';
+function updateHandStatus(landmarks) {
+  const count = landmarks.length;
+  const { width, height } = handRange(cameraArea);
+  const inside = landmarks.filter(hand => {
+    const tip = hand[8];
+    return tip && Math.abs(tip.x - .5) < width / 2 && Math.abs(tip.y - .5) < height / 2;
+  }).length;
+  const status = count === 0 ? '等待手部进入画面' : inside === count
+    ? '已识别 ' + count + ' 只手' : '把指尖移入参考框';
+  if (status === lastHandStatus) return;
+  lastHandStatus = status;
+  byId('hands-status').textContent = status;
+  byId('camera-frame').dataset.state = count === 0 ? 'waiting' : inside === count ? 'ready' : 'edge';
+}
+
+function syncCameraFrame() {
+  const { width, height } = handRange(cameraArea);
+  const frame = byId('camera-frame');
+  frame.style.width = width * 100 + '%';
+  frame.style.height = height * 100 + '%';
+  document.querySelector('output[for="hand-range"]').value = Math.round(cameraArea * 100) + '%';
 }
 
 function syncPreview() {
   byId('camera-feed').hidden = !previewOpen;
+  byId('camera-range').hidden = !rangeOpen || !previewOpen;
+  byId('range-toggle').setAttribute('aria-expanded', String(rangeOpen && previewOpen));
   const toggle = byId('preview-toggle');
   toggle.setAttribute('aria-expanded', String(previewOpen));
   toggle.setAttribute('aria-label', previewOpen ? '收起摄像头画面' : '展开摄像头画面');
@@ -594,15 +693,17 @@ function endPointer() {
   const current = mouse;
   mouse = null;
   if (canvas.hasPointerCapture(current.id)) canvas.releasePointerCapture(current.id);
-  if (current.mode === 'magic') issue({ t: 'release', id: 'mouse' });
+  if (current.mode === 'magic') finishLine('release', 'mouse');
   else if (current.forming) issue({ t: 'place' });
-  else issue({ t: 'end', id: 'mouse' });
+  else finishLine('end', 'mouse');
 }
 
 function endInputs() {
   hands.reset();
   handCursors = [];
   endPointer();
+  lineGuides.clear();
+  settledLines.clear();
   updateAim();
 }
 

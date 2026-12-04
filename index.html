@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#dfe8ed">
   <title>雪地互动世界</title>
   <link rel="icon" href="./snow.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=16">
+  <link rel="stylesheet" href="./style.css?v=18">
 </head>
 <body>
   <main>
@@ -24,12 +24,20 @@
         <div id="camera-feed">
           <video id="hand-video" muted playsinline aria-hidden="true"></video>
           <canvas id="hand-bones" aria-hidden="true"></canvas>
+          <div id="camera-frame" aria-hidden="true"></div>
         </div>
         <div class="preview-footer">
           <span id="hands-status">等待手部进入画面</span>
+          <button id="range-toggle" type="button" title="调整活动范围" aria-label="调整活动范围" aria-expanded="false" aria-controls="camera-range">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4H5a1 1 0 0 0-1 1v4m16 0V5a1 1 0 0 0-1-1h-4m0 16h4a1 1 0 0 0 1-1v-4M4 15v4a1 1 0 0 0 1 1h4m3-14v12m-6-6h12"/></svg>
+          </button>
           <button id="preview-toggle" type="button" aria-label="收起摄像头画面" aria-expanded="true" aria-controls="camera-feed">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></svg>
           </button>
+        </div>
+        <div id="camera-range" hidden>
+          <label>活动范围 <input id="hand-range" type="range" min="55" max="100" value="88"><output for="hand-range">88%</output></label>
+          <p>范围越小，手在镜头前移动得越少。可直接在雪地上试笔。</p>
         </div>
       </div>
       <p id="camera-status" class="glass status" role="status" hidden></p>
@@ -47,10 +55,12 @@
     </button>
     <div class="controls">
       <p class="glass status general-status" id="notice" role="status" hidden></p>
+      <button class="glass freeze-light" id="freeze-light" type="button" hidden>定格光轨</button>
       <section class="glass panel" data-panel="draw" id="panel-draw" aria-label="书写设置" hidden>
         <div class="sliders">
           <label>笔宽 <input id="brush-width" type="range" min="50" max="220" value="100"><output for="brush-width">100%</output></label>
         </div>
+        <label class="line-assist"><input type="checkbox" data-line-assist checked> 直线辅助</label>
         <p data-hint="draw"></p>
       </section>
       <section class="glass panel" data-panel="stamp" id="panel-stamp" aria-label="雪地印章" hidden>
@@ -76,6 +86,7 @@
         <p data-hint="snow"></p>
       </section>
       <section class="glass panel" data-panel="magic" id="panel-magic" aria-label="仙女棒" hidden>
+        <label class="line-assist"><input type="checkbox" data-line-assist checked> 直线辅助</label>
         <p data-hint="magic"></p>
       </section>
       <section class="glass panel" data-panel="light" id="panel-light" aria-label="环境光线" hidden>
@@ -147,6 +158,6 @@
     </div>
     <p class="glass error" id="render-error" role="alert" hidden>此设备暂时无法渲染雪地。请使用支持 WebGL 2 的浏览器重新打开。</p>
   </main>
-  <script type="module" src="./app.js?v=16"></script>
+  <script type="module" src="./app.js?v=18"></script>
 </body>
 </html>

@@ -1,9 +1,9 @@
-import { LIGHTS, mix } from './snowfield.js?v=16';
-import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=16';
+import { LIGHTS, mix } from './snowfield.js?v=18';
+import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=18';
 
 export const STEP = 1000 / 30;
 export const SWEEP_RADIUS = .112;
-const SPARK_TRAIL_FRAMES = 64;
+const SPARK_TRAIL_FRAMES = 108;
 const DT = STEP / 1000;
 const MAX_BALLS = 16;
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
@@ -472,7 +472,7 @@ export class World {
     const angle = this.random() * Math.PI * 2;
     const speed = .11 + this.random() ** 2 * .73;
     const bright = this.random() < .27;
-    const life = (bright ? .33 : .19) + this.random() * .49;
+    const life = (bright ? .50 : .32) + this.random() * .65;
     this.dust.push({
       x: point.x, y: point.y, z: .085, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
       vz: this.random() * .59 - .14, size: (bright ? 1.10 : .44) + this.random() * .57, life, total: life,
@@ -499,14 +499,14 @@ export class World {
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
-        ctx.strokeStyle = 'rgba(255,190,102,' + alpha * .19 + ')';
-        ctx.lineWidth = (5.6 + (1 - age) * 5.4) * density;
+        ctx.strokeStyle = 'rgba(194,108,29,' + alpha * .28 + ')';
+        ctx.lineWidth = (7.1 + (1 - age) * 4.6) * density;
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,242,208,' + alpha * .49 + ')';
-        ctx.lineWidth = 3.0 * density;
+        ctx.strokeStyle = 'rgba(238,158,43,' + alpha * .75 + ')';
+        ctx.lineWidth = 3.4 * density;
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,253,239,' + alpha * .96 + ')';
-        ctx.lineWidth = 1.32 * density;
+        ctx.strokeStyle = 'rgba(255,222,126,' + alpha * .98 + ')';
+        ctx.lineWidth = 1.55 * density;
         ctx.stroke();
       }
 
@@ -517,8 +517,8 @@ export class World {
       const { x, y } = head;
       const halo = ctx.createRadialGradient(x, y, 0, x, y, radius);
       halo.addColorStop(0, '#fffffb');
-      halo.addColorStop(.22, '#fff8dd');
-      halo.addColorStop(.51, '#ffe3a478');
+      halo.addColorStop(.23, '#ffe6a0');
+      halo.addColorStop(.57, '#ecaa435d');
       halo.addColorStop(1, '#ffc76b00');
       ctx.globalAlpha = opacity;
       ctx.fillStyle = halo;
@@ -543,7 +543,9 @@ export class World {
     for (const trail of this.lightTrails) {
       trail.points = trail.points.filter((point, index) => this.frame - point.frame < SPARK_TRAIL_FRAMES || index === trail.points.length - 1);
     }
-    this.lightTrails = this.lightTrails.filter(trail => this.frame - trail.points.at(-1).frame < SPARK_TRAIL_FRAMES);
+    const lit = new Set(this.sparklers.values());
+    this.lightTrails = this.lightTrails.filter(trail => lit.has(trail)
+      || this.frame - trail.points.at(-1).frame < SPARK_TRAIL_FRAMES);
     for (const p of this.dust) {
       p.x += p.vx * DT;
       p.y += p.vy * DT;
@@ -569,7 +571,7 @@ export class World {
     const light = this.field.illumination ?? LIGHTS.sun;
     const snowColor = light.sun.map((component, index) =>
       Math.round((component * .77 + light.sky[index] * .23) * 255)).join(',');
-    const palette = ['255,190,108', '255,231,177'];
+    const palette = ['235,153,48', '255,211,110'];
     const dots = (p, alpha, glow) => {
       const screen = field.project(p.x, p.y, p.z);
       const x = screen.x * width, y = screen.y * height;
@@ -617,7 +619,7 @@ export class World {
       }
       if (p.kind !== 'spark') return;
       if (p.shade === 1 && alpha > .34) {
-        ctx.strokeStyle = 'rgba(255,228,164,' + alpha * .65 + ')';
+        ctx.strokeStyle = 'rgba(255,208,116,' + alpha * .65 + ')';
         ctx.lineWidth = Math.max(.55, density * .59);
         ctx.beginPath();
         ctx.moveTo(x - r * 1.8, y);

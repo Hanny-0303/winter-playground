@@ -200,3 +200,23 @@ progress { width: calc(100% - 12px); height: 6px; accent-color: #48758c; vertica
 #card-sample span { font-size: 13px; color: #4c6879 }
 
 #snow[data-tool="erase"] { cursor: crosshair }
+
+#camera-frame {
+  box-sizing: border-box; position: absolute; pointer-events: none; inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%); border: 1px dashed #e8f9ffba;
+  border-radius: 6px; box-shadow: 0 0 0 1px #17385166;
+}
+#camera-frame[data-state="ready"] { border-color: #b9f9e8 }
+#camera-frame[data-state="edge"] { border-color: #ffdc8f; border-width: 2px }
+.preview-footer { gap: 1px }
+#hands-status { flex: 1 }
+#camera-range { padding: 2px 7px 5px }
+#camera-range label { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap }
+#camera-range output { min-width: 2.4em; text-align: right }
+#camera-range p { margin: 5px 0 0; line-height: 1.38; font-size: 11px }
+.line-assist { display: flex; align-items: center; justify-content: center; gap: 5px; margin: 7px 0 4px; font-size: 13px }
+.freeze-light { min-height: 36px; border-radius: 20px; color: #59380c; background: #fff8e6d9 }
+.freeze-light:hover:not(:disabled) { background: #fff5d8 }
+#hand-cursors i[data-state="ready"]::after { opacity: 0 }
+#hand-cursors i[data-state="down"]::after { background: #f9ffec; box-shadow: 0 0 0 1px #245d75, 0 0 5px #faffdf }
+#hand-cursors i[data-state="lost"] { opacity: .37; border-style: dashed }

@@ -1,4 +1,4 @@
-import { STAMPS, STAMP_RADIUS } from './stamps.js?v=16';
+import { STAMPS, STAMP_RADIUS } from './stamps.js?v=18';
 
 const SIZE = 96;
 
@@ -19,7 +19,7 @@ export class Aim {
       if (!cursor) continue;
       element.dataset.state = cursor.state;
       const diameter = drawing ? 14 + width * 6 : 20;
-      const footprint = cursor.state === 'sweep' ? sweepFootprint : { width: diameter, height: diameter };
+      const footprint = (cursor.state === 'sweep' || cursor.swept) ? sweepFootprint : { width: diameter, height: diameter };
       const coordinate = (value, size) => {
         const inset = Math.min(30, size * .5 + 3) + 'px';
         return 'clamp(' + inset + ', ' + value * 100 + '%, calc(100% - ' + inset + '))';
