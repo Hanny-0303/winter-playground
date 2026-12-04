@@ -329,6 +329,15 @@ export class SnowField {
     return drifts(x, y) + this.readHeight(x, y) * (1 - this.snowfall * .38);
   }
 
+  sweepFootprint(radius) {
+    const { width, height } = this.dimensions();
+    const diameter = radius * 2 * .97;
+    return {
+      width: diameter / 1.37 * this.canvas.clientWidth / width,
+      height: diameter * FORESHORTENING * this.canvas.clientHeight / height
+    };
+  }
+
   project(x, y, elevation = 0) {
     const { width, height } = this.dimensions();
     return {

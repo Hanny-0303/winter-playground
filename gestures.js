@@ -1,5 +1,7 @@
 const CLOSE = .35;
 const OPEN = .47;
+const RELEASE = .395;
+const RELEASE_HOLD = 76;
 const MAX_GAP = 175;
 
 const clamp = (value) => Math.max(0, Math.min(1, value));
@@ -22,6 +24,9 @@ export class PinchGesture {
     this.previous = null;
     this.smoothed = null;
     this.lastTime = -Infinity;
+    this.previousRatio = null;
+    this.releaseSince = null;
+    this.hoverUntil = 0;
   }
 
   accept(hand, time, aspect) {
@@ -34,12 +39,35 @@ export class PinchGesture {
     const ratio = distance(thumb, index, aspect) / palm;
     const point = mapIndex(index);
     const elapsed = time - this.lastTime;
+    const opening = this.previousRatio !== null && ratio - this.previousRatio >= .065;
+    this.previousRatio = ratio;
+    if (this.drawing && (ratio >= RELEASE || opening && ratio > CLOSE
+        || this.releaseSince !== null && ratio > CLOSE)) {
+      this.releaseSince ??= time;
+      this.lastTime = time;
+      if (ratio >= OPEN || time - this.releaseSince >= 26) {
+        this.end();
+        this.drawing = false;
+        this.armed = true;
+        this.closeSince = null;
+        this.hoverUntil = time + RELEASE_HOLD;
+        this.releaseSince = null;
+        this.previous = null;
+      }
+      return;
+    }
+    this.releaseSince = null;
+    if (time < this.hoverUntil && ratio > CLOSE) {
+      this.lastTime = time;
+      return;
+    }
     const jump = this.previous ? distance(point, this.previous, 1) : 0;
     if (jump > .18 || (elapsed > 67 && jump > .079)) {
       this.clear();
       this.previous = this.smoothed = point;
       this.lastTime = time;
       this.armed = ratio >= OPEN;
+      this.previousRatio = ratio;
       return;
     }
 
@@ -56,8 +84,6 @@ export class PinchGesture {
     this.previous = point;
 
     if (ratio >= OPEN) {
-      if (this.drawing) this.end();
-      this.drawing = false;
       this.armed = true;
       this.closeSince = null;
     } else if (this.drawing) {

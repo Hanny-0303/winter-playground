@@ -1,12 +1,12 @@
-import { cropBounds, renderPostcard } from './postcard.js?v=14';
-import { SnowField, LIGHTS } from './snowfield.js?v=14';
-import { CameraTracking } from './gestures.js?v=14';
-import { HandInput, HandPreview } from './hand-input.js?v=14';
-import { STAMPS } from './stamps.js?v=14';
-import { Aim } from './aim.js?v=14';
-import { SnowSound } from './sound.js?v=14';
-import { World, STEP } from './world.js?v=14';
-import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=14';
+import { cropBounds, renderPostcard } from './postcard.js?v=16';
+import { SnowField, LIGHTS } from './snowfield.js?v=16';
+import { CameraTracking } from './gestures.js?v=16';
+import { HandInput, HandPreview } from './hand-input.js?v=16';
+import { STAMPS } from './stamps.js?v=16';
+import { Aim } from './aim.js?v=16';
+import { SnowSound } from './sound.js?v=16';
+import { World, STEP, SWEEP_RADIUS } from './world.js?v=16';
+import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=16';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('snow');
@@ -27,7 +27,7 @@ const cardSource = document.createElement('canvas');
 const cardPreview = byId('card-preview');
 const cardCrop = { x: .5, y: .5 };
 let cardDrag = null;
-const playSound = (type, strength) => sound.play(type, strength);
+const playSound = (type, strength, id) => sound.play(type, strength, id);
 const preview = new HandPreview(byId('hand-video'), byId('hand-bones'));
 
 const hints = {
@@ -36,7 +36,7 @@ const hints = {
   ball: ['在空雪地按住拖动抓雪，来回揉圆，松开放下。按住雪球可推滚。', '双手慢慢靠拢抓雪，反复合拢和分开揉大，张开双手向外分开便可放下。单手捏合可推滚。'],
   erase: ['按住并扫过笔迹或印章。', '在雪地上张开手掌横扫，使用任何工具时都可触发。'],
   snow: ['拖动滑块或在雪地拖动，调整雪势。', '在雪花工具里比 V，上下调雪量，左右调风向，移动快慢改变雪速。'],
-  magic: ['按住拖动仙女棒，在雪地上方画出光轨。', '捏合点亮仙女棒，挥动留下金色光轨，松开熄灭。']
+  magic: ['按住拖动仙女棒，在雪地上方画出光轨。', '捏合点亮仙女棒，挥动留下暖白光轨，松开熄灭。']
 };
 
 let field, live, initialBounds;
@@ -49,6 +49,8 @@ let mode = 'draw';
 let panel = null;
 let stamp = 'cat';
 let brushWidth = 1;
+let sweepWidth = 1;
+const toolWidth = tool => tool === 'erase' ? sweepWidth : brushWidth;
 let hoverPoint = null;
 let handCursors = [];
 let mouse = null;
@@ -63,7 +65,7 @@ let rendered = false;
 let cachedBallCount = -1;
 
 const hands = new HandInput({
-  begin: (id, point, tool = mode) => actionAt('begin', id, point, { mode: tool, key: stamp, width: brushWidth }),
+  begin: (id, point, tool = mode) => actionAt('begin', id, point, { mode: tool, key: stamp, width: toolWidth(tool) }),
   move: (id, point) => actionAt('move', id, point),
   end: (id) => issue({ t: 'end', id }),
   gather: (point) => actionAt('gather', null, point),
@@ -179,6 +181,12 @@ function connect() {
   width.addEventListener('input', () => {
     brushWidth = Number(width.value) / 100;
     width.parentElement.querySelector('output').value = width.value + '%';
+    updateAim();
+  });
+  const sweep = byId('sweep-width');
+  sweep.addEventListener('input', () => {
+    sweepWidth = Number(sweep.value) / 100;
+    sweep.parentElement.querySelector('output').value = sweep.value + '%';
     updateAim();
   });
   byId('effects-toggle').addEventListener('click', (event) => {
@@ -336,6 +344,7 @@ function selectTool(tool) {
   if (interactionTools.has(tool) && tool !== mode) {
     if (mode === 'magic') issue({ t: 'magic', value: false });
     mode = tool;
+    canvas.dataset.tool = tool;
     if (mode === 'magic') issue({ t: 'magic', value: true });
   }
   setPanel(panel === tool ? null : tool);
@@ -403,9 +412,12 @@ function syncHints() {
 
 function updateAim() {
   if (!field) return;
-  aim.hands(playback ? [] : handCursors, brushWidth, mode === 'draw');
-  const primary = handCursors.find(cursor => cursor.primary && cursor.state === 'ready');
   const blocked = playback || panel === 'reset' || panel === 'works' || panel === 'light';
+  const selected = mode === 'erase' ? (mouse?.point ?? hoverPoint) : null;
+  const cursors = handCursors.length ? handCursors : selected ? [{ ...selected, state: 'sweep' }] : [];
+  const footprint = field.sweepFootprint(SWEEP_RADIUS * sweepWidth);
+  aim.hands(playback ? [] : cursors, brushWidth, mode === 'draw', footprint);
+  const primary = handCursors.find(cursor => cursor.primary && cursor.state === 'ready');
   const point = mode === 'stamp' && !blocked && !mouse ? (primary ?? hoverPoint) : null;
   aim.stamp(field, point, stamp);
 }
@@ -530,7 +542,7 @@ function pointerDown(event) {
     mouse.grabbing = !!field.hitBall(world.x, world.y);
     if (mouse.grabbing) actionAt('begin', 'mouse', point, { mode });
   } else if (mode !== 'snow') {
-    actionAt('begin', 'mouse', point, { mode, key: stamp, width: brushWidth });
+    actionAt('begin', 'mouse', point, { mode, key: stamp, width: toolWidth(mode) });
   }
   updateAim();
 }
@@ -543,6 +555,7 @@ function pointerMove(event) {
   }
   const events = event.getCoalescedEvents?.();
   for (const sample of events?.length ? events : [event]) tracePointer(normalized(sample));
+  if (mouse.mode === 'erase') updateAim();
 }
 
 function tracePointer(point) {

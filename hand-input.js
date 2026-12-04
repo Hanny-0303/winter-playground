@@ -1,4 +1,4 @@
-import { PinchGesture, mapIndex } from './gestures.js?v=14';
+import { PinchGesture, mapIndex } from './gestures.js?v=16';
 
 const CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
