@@ -3,6 +3,7 @@ const OPEN = .44;
 const MAX_GAP = 160;
 
 const clamp = (value) => Math.max(0, Math.min(1, value));
+export const mapIndex = (point) => ({ x: clamp((.94 - point.x) / .88), y: clamp((point.y - .08) / .84) });
 const distance = (a, b, aspect) => Math.hypot((a.x - b.x) * aspect, a.y - b.y);
 
 export class PinchGesture {
@@ -39,10 +40,7 @@ export class PinchGesture {
     }
     const ratio = distance(thumb, index, aspect) / palm;
     // Leave room between the image border and the edge of the interaction range.
-    const point = {
-      x: clamp((.94 - index.x) / .88),
-      y: clamp((index.y - .08) / .84)
-    };
+    const point = mapIndex(index);
     if (this.previous && distance(point, this.previous, 1) > .17) this.clear();
 
     this.lastTime = time;

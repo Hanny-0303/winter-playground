@@ -161,3 +161,31 @@ progress { width: calc(100% - 12px); height: 6px; accent-color: #48758c; vertica
   .divider { margin-inline: 1px }
   .camera-control { top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)) }
 }
+
+#hand-cursors { position: fixed; inset: 0; pointer-events: none; z-index: 1 }
+#hand-cursors i {
+  width: var(--aim-size, 20px); height: var(--aim-size, 20px);
+  position: absolute; transform: translate(-50%, -50%); border-radius: 50%;
+  border: 1.5px solid #275875; box-shadow: 0 0 0 1.5px #f6fdffe0, inset 0 0 0 1px #f6fdffad;
+}
+#hand-cursors i:nth-child(2) { border-color: #8a6442 }
+#hand-cursors i[data-state="down"] { background: #287fa64a; border-width: 2px }
+#hand-cursors i[data-state="sweep"], #hand-cursors i[data-state="weather"] { border-style: dashed; background: #4a8ba020 }
+#hand-cursors i::after {
+  content: ""; position: absolute; width: 3px; height: 3px;
+  background: #284f65; border-radius: 50%; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
+}
+#stamp-outline {
+  position: fixed; z-index: 1; pointer-events: none;
+  outline: 1px dashed #397795d6; border-radius: 7px; background: #e8f8ff24;
+  box-shadow: 0 0 0 2px #e5faff75;
+}
+.sound-controls {
+  z-index: 2; position: absolute; display: flex; gap: 5px;
+  top: max(18px, env(safe-area-inset-top));
+  left: max(18px, env(safe-area-inset-left));
+}
+.sound-controls button { width: 38px; min-height: 38px; padding: 0; display: grid; place-items: center; border-radius: 50% }
+.sound-controls button svg { width: 17px; height: 17px }
+.sound-controls button[aria-pressed="false"] { opacity: .64 }
+.indicator { top: max(65px, calc(env(safe-area-inset-top) + 50px)) }

@@ -1,4 +1,4 @@
-import { STEP } from './world.js?v=7';
+import { STEP } from './world.js?v=10';
 
 const KEY = 'winter-playground-recording-v2';
 const VIDEO_TYPES = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
@@ -96,7 +96,7 @@ export function saveImage(field, overlay, border, includeDate, onFailure) {
 }
 
 export class VideoExport {
-  constructor(field, overlay, finish) {
+  constructor(field, overlay, finish, audio) {
     this.frame = document.createElement('canvas');
     this.field = field;
     this.overlay = overlay;
@@ -106,8 +106,13 @@ export class VideoExport {
     if (!this.frame.captureStream || typeof MediaRecorder !== 'function') {
       throw new Error('Video recording is unavailable');
     }
-    const format = VIDEO_TYPES.find(type => MediaRecorder.isTypeSupported(type));
+    const hasAudio = (audio?.getAudioTracks().length ?? 0) > 0;
+    const formats = hasAudio
+      ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+      : VIDEO_TYPES;
+    const format = formats.find(type => MediaRecorder.isTypeSupported(type));
     this.stream = this.frame.captureStream(30);
+    for (const track of audio?.getAudioTracks() ?? []) this.stream.addTrack(track.clone());
     try {
       this.recorder = new MediaRecorder(this.stream, format ? { mimeType: format, videoBitsPerSecond: 5500000 } : {});
     } catch (error) {

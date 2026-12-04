@@ -1,5 +1,5 @@
-import { LIGHTS, mix } from './snowfield.js?v=7';
-import { STAMPS } from './stamps.js';
+import { LIGHTS, mix } from './snowfield.js?v=10';
+import { STAMPS, STAMP_RADIUS } from './stamps.js?v=10';
 
 export const STEP = 1000 / 30;
 const DT = STEP / 1000;
@@ -30,16 +30,16 @@ export class World {
     this.drag = null;
     this.strokes = new Map();
     this.timeline = [];
+    this.developing = [];
     this.history = [];
-    this.weather = { amount: 18, wind: -7, speed: 27 };
+    this.weather = { amount: 33, wind: -8, speed: 22 };
     this.weatherClock = 0;
     this.snowLoad = 0;
     this.flakes = [];
     this.dust = [];
     this.magic = false;
-    this.magicClock = 0;
-    this.orbs = [];
-    this.attract = new Map();
+    this.sparklers = new Map();
+    this.lightTrails = [];
     this.syncBalls();
   }
 
@@ -48,14 +48,14 @@ export class World {
     return this.seed / 4294967296;
   }
 
-  handle({ t, id, x, y, mode, key, value, force }) {
+  handle({ t, id, x, y, mode, key, value, force, width }) {
     const point = { x, y };
     switch (t) {
       case 'bounds':
         this.bounds = value;
         break;
       case 'begin':
-        this.begin(id, point, mode, key);
+        this.begin(id, point, mode, key, width);
         break;
       case 'move':
         this.move(id, point);
@@ -82,13 +82,13 @@ export class World {
         break;
       case 'magic':
         this.magic = value;
-        if (!value) this.attract.clear();
+        if (!value) this.sparklers.clear();
         break;
       case 'attract':
-        this.attract.set(id, point);
+        this.waveSparkler(id, point);
         break;
       case 'release':
-        this.releaseMagic(id);
+        this.sparklers.delete(id);
         break;
       case 'undo':
         this.undo();
@@ -115,7 +115,7 @@ export class World {
   get canUndo() { return this.history.length > 0; }
   get canReset() { return this.canUndo || this.strokes.size > 0 || !!this.loose || this.balls.length > 0; }
 
-  begin(id, point, mode, key) {
+  begin(id, point, mode, key, width = 1) {
     if (mode === 'ball') {
       this.grab(id, point);
       return;
@@ -124,16 +124,18 @@ export class World {
     const operation = this.operation();
     if (mode === 'stamp') {
       if (!STAMPS[key]) return;
-      this.mark(operation, { ...point, r: .132, type: 'cut', depth: 1.12, mask: STAMPS[key].shape });
+      this.mark(operation, { ...point, r: STAMP_RADIUS, type: 'cut', depth: 1.12, mask: STAMPS[key].shape });
       this.spray(point, 11, .105, .31);
+      this.onSound?.('press', .8);
       this.finish(operation);
       return;
     }
     this.end(id);
-    const stroke = { mode, point, frame: this.frame, operation, radius: mode === 'erase' ? .112 : .029, hasMark: false };
+    const stroke = { mode, point, frame: this.frame, operation, radius: mode === 'erase' ? .112 : .029 * width, width, hasMark: false };
     this.strokes.set(id, stroke);
     if (mode === 'draw') {
-      this.mark(operation, { ...point, type: 'cut', r: stroke.radius });
+      this.shapeGradually(operation, { ...point, type: 'cut', r: stroke.radius });
+      this.onSound?.('press', .42);
       stroke.hasMark = true;
     }
   }
@@ -149,25 +151,44 @@ export class World {
     if (distance < .0025) return;
     const sweep = stroke.mode === 'erase';
     const velocity = distance / Math.max(.012, (this.frame - stroke.frame) * DT);
-    const radius = sweep ? .112 : mix(stroke.radius, .038 - clamp(velocity / 3.5) * .013, .31);
+    const radius = sweep ? .112 : mix(stroke.radius, (.036 - clamp(velocity / 3.8) * .012) * stroke.width, .23);
     const increments = Math.ceil(distance / (sweep ? .084 : .066));
     const tangentX = (point.x - stroke.point.x) / distance;
     const tangentY = (point.y - stroke.point.y) / distance;
     for (let i = 1; i <= increments; i++) {
       const t = i / increments, start = (i - 1) / increments;
-      this.mark(stroke.operation, {
+      this.shapeGradually(stroke.operation, {
         x: mix(stroke.point.x, point.x, t),
         y: mix(stroke.point.y, point.y, t),
         r: mix(stroke.radius, radius, t),
         fromX: mix(stroke.point.x, point.x, start), fromY: mix(stroke.point.y, point.y, start),
         fromR: mix(stroke.radius, radius, start),
         type: sweep ? 'sweep' : 'cut',
-        tangentX, tangentY
+        tangentX, tangentY, depth: sweep ? 1 : .83 + .17 * (1 - clamp(velocity / 4))
       });
     }
-    const grains = Math.min(9, Math.floor(distance / (sweep ? .016 : .029)));
-    if (grains) this.spray(point, grains, sweep ? .09 : .031, sweep ? .43 : .13, -tangentY, tangentX);
+    const grains = Math.max(2, Math.min(16, Math.ceil(distance / (sweep ? .009 : .013))));
+    this.spray(point, grains, sweep ? .073 : .025 * stroke.width, sweep ? .42 : .19,
+      -tangentY, tangentX, false, sweep ? 'sweep' : 'dig');
+    this.onSound?.(sweep ? 'sweep' : 'draw', Math.min(1, .21 + velocity * .26));
     Object.assign(stroke, { point, frame: this.frame, radius, hasMark: true });
+  }
+
+  shapeGradually(operation, mark) {
+    this.mark(operation, { ...mark, depth: (mark.depth ?? 1) * .26 });
+    this.developing.push({ operation, mark, age: 0 });
+  }
+
+  developSnow() {
+    for (const item of this.developing) {
+      if (!item.operation.active) continue;
+      item.age++;
+      if (item.age === 2 || item.age === 4 || item.age === 6) {
+        const depth = (item.mark.depth ?? 1) * (.26 + item.age * .123);
+        this.mark(item.operation, { ...item.mark, depth });
+      }
+    }
+    this.developing = this.developing.filter(item => item.age < 6 && item.operation.active);
   }
 
   end(id) {
@@ -184,6 +205,7 @@ export class World {
     for (const id of this.strokes.keys()) this.end(id);
     this.history.length = 0;
     this.timeline.length = 0;
+    this.developing.length = 0;
     this.balls = [];
     this.loose = null;
     this.drag = null;
@@ -220,6 +242,7 @@ export class World {
     this.mark(operation, { ...point, r: .095, type: 'cut', depth: .45 });
     this.mark(operation, { x: point.x + .056, y: point.y - .028, r: .073, type: 'cut', depth: .31 });
     this.spray(point, 38, .16, .36, 0, 0, true);
+    this.onSound?.('sweep', .65);
     this.syncBalls();
   }
 
@@ -234,6 +257,7 @@ export class World {
       ball.rough = .035 + .25 * Math.exp(-ball.squeezes * .42);
       ball.roll += .024;
       this.spray(point, 8, ball.r, .20, 0, 0, true);
+      this.onSound?.('press', .37);
     }
     this.syncBalls();
   }
@@ -289,6 +313,15 @@ export class World {
       const distance = Math.hypot(ball.x - beforeX, ball.y - beforeY);
       moved ||= distance > .0001;
       ball.roll += distance * (ball.vx >= 0 ? 1 : -1);
+      if (distance > .0004) {
+        const fresh = clamp(1 + this.field.readHeight(ball.x, ball.y) * 58, .02, 1);
+        const volume = distance * ball.r * (.0057 * fresh + .0003);
+        ball.r = Math.min(.217, Math.cbrt(ball.r ** 3 + volume));
+        if (distance > .008 && this.frame % 2 === 0) {
+          this.spray(ball, 4, ball.r * .55, .19, 0, 0, true, 'pack');
+          this.onSound?.('roll', clamp(speed(ball) * .43));
+        }
+      }
     }
     for (let i = 0; i < this.balls.length; i++) {
       for (let j = i + 1; j < this.balls.length; j++) {
@@ -329,29 +362,33 @@ export class World {
       a.operation = b.operation = impact;
       a.trail ??= { x: a.x, y: a.y };
       b.trail ??= { x: b.x, y: b.y };
-      if (closing < -.22) this.spray({ x: mix(a.x, b.x, .5), y: mix(a.y, b.y, .5) }, 17, .07, .67);
+      if (closing < -.22) {
+        this.spray({ x: mix(a.x, b.x, .5), y: mix(a.y, b.y, .5) }, 17, .07, .67);
+        this.onSound?.('press', clamp(-closing * .53));
+      }
     }
     return true;
   }
 
-  spray(point, amount, spread, energy, tangentX = 0, tangentY = 0, inward = false) {
+  spray(point, amount, spread, energy, tangentX = 0, tangentY = 0, inward = false, detail = 'dust') {
     for (let i = 0; i < amount && this.dust.length < 450; i++) {
       const direction = this.random() * Math.PI * 2;
       const dx = Math.cos(direction), dy = Math.sin(direction);
       const radius = spread * this.random();
       const travel = inward ? -.48 : energy;
-      const bias = this.random() > .5 ? .5 : -.5;
+      const bias = this.random() > .5 ? 1 : -1;
+      const side = detail === 'sweep' || detail === 'dig' ? bias * energy * .86 : bias * energy * .45;
       this.dust.push({
         x: point.x + dx * radius, y: point.y + dy * radius, z: .006,
-        vx: dx * travel + tangentX * bias * energy, vy: dy * travel + tangentY * bias * energy,
+        vx: dx * travel + tangentX * side, vy: dy * travel + tangentY * side,
         vz: energy * (.28 + this.random() * .84) + .15, size: .6 + this.random() * 1.9,
-        life: .24 + this.random() * .42, kind: 'dust'
+        life: .27 + this.random() * .50, kind: 'dust', detail
       });
     }
   }
 
   stepWeather() {
-    const rate = this.weather.amount * .78;
+    const rate = this.weather.amount * .98;
     const wind = this.weather.wind * .0075;
     this.weatherClock += rate * DT;
     while (this.weatherClock >= 1) {
@@ -360,7 +397,7 @@ export class World {
       const z = .18 + this.random() ** .61 * 1.3;
       const x = (this.random() - .5) * (this.bounds.width + 1.5);
       const y = (this.random() - .5) * (this.bounds.height / .77 + .65) - z * .28;
-      this.flakes.push({ x, y, z, size: .65 + this.random() ** 2 * 3.35, seed: this.random() * 10,
+      this.flakes.push({ x, y, z, size: .9 + this.random() ** 1.53 * 3.7, seed: this.random() * 10,
         fast: .62 + this.random() * .85, mass: this.random() });
     }
     for (const flake of this.flakes) {
@@ -381,56 +418,72 @@ export class World {
     }
   }
 
-  stepMagic() {
-    if (this.magic) {
-      this.magicClock += DT;
-      if (this.magicClock >= .36 && this.orbs.length < 47) {
-        this.magicClock = 0;
-        const shade = Math.floor(this.random() * 4);
-        const cluster = this.orbs.length < 7 ? this.orbs[0] : null;
-        const x = cluster ? cluster.x + (this.random() - .5) * .85 : (this.random() - .5) * this.bounds.width * .86;
-        const y = cluster ? cluster.y + (this.random() - .5) * .65 : (this.random() - .5) * this.bounds.height * .95;
-        this.orbs.push({ x, y, z: .07 + this.random() * .24, size: 1 + this.random() * 2.4, shade, seed: this.random() * 12 });
+  waveSparkler(id, point) {
+    if (!this.magic) return;
+    const previous = this.sparklers.get(id) ?? point;
+    this.sparklers.set(id, point);
+    const distance = spacing(previous, point);
+    if (distance > .003) {
+      const life = 1.65;
+      this.lightTrails.push({ a: previous, b: point, life, total: life });
+      const sparks = Math.min(22, 3 + Math.ceil(distance * 31));
+      for (let i = 0; i < sparks; i++) {
+        const step = this.random();
+        this.spark({ x: mix(previous.x, point.x, step), y: mix(previous.y, point.y, step) });
       }
-    }
-    for (const orb of this.orbs) {
-      if (!this.attract.has(orb.holder)) {
-        for (const [id, hand] of this.attract) {
-          if (spacing(orb, hand) < .42) {
-            orb.holder = id;
-            break;
-          }
-        }
-      }
-      const hand = this.attract.get(orb.holder);
-      const phase = this.frame * .057 + orb.seed;
-      if (hand) {
-        orb.x = mix(orb.x, hand.x + Math.sin(phase) * .085, .19);
-        orb.y = mix(orb.y, hand.y + Math.cos(phase * 1.1) * .070, .19);
-      } else {
-        orb.x += Math.sin(phase * .68) * .0019;
-        orb.y += Math.cos(phase * .79) * .0017;
-      }
+      this.onSound?.('spark', clamp(.30 + distance * 2.2));
     }
   }
 
-  releaseMagic(id) {
-    const center = this.attract.get(id);
-    this.attract.delete(id);
-    if (!center) return;
-    const caught = this.orbs.filter(orb => orb.holder === id);
-    this.orbs = this.orbs.filter(orb => orb.holder !== id);
-    const count = Math.min(130, caught.length * 16);
-    for (let i = 0; i < count; i++) {
-      const orb = caught[i % caught.length];
-      const angle = this.random() * Math.PI * 2;
-      const burst = .19 + this.random() ** .77 * .85;
-      const life = .66 + this.random() * .92;
-      this.dust.push({
-        x: mix(orb.x, center.x, .65), y: mix(orb.y, center.y, .65), z: orb.z,
-        vx: Math.cos(angle) * burst, vy: Math.sin(angle) * burst, vz: (this.random() - .38) * .52,
-        size: .67 + this.random() * 1.65, life, total: life, shade: orb.shade, kind: 'magic'
-      });
+  spark(point) {
+    if (this.dust.length > 640) return;
+    const angle = this.random() * Math.PI * 2;
+    const speed = .25 + this.random() ** 1.52 * 1.30;
+    const life = .21 + this.random() * .67;
+    this.dust.push({
+      ...point, z: .085, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+      vz: this.random() * .87 - .15, size: .6 + this.random() * 1.25, life, total: life,
+      shade: this.random() > .51 ? 1 : 0, kind: 'spark'
+    });
+  }
+
+  drawSparkler(ctx, width, height, density) {
+    const at = (p) => {
+      const q = this.field.project(p.x, p.y, .07);
+      return { x: q.x * width, y: q.y * height };
+    };
+    ctx.lineCap = 'round';
+    for (const glow of [true, false]) {
+      for (const { a, b, life, total } of this.lightTrails) {
+        const alpha = clamp(life / total);
+        const p = at(a), q = at(b);
+        ctx.strokeStyle = glow ? 'rgba(239,130,25,' + alpha * .35 + ')'
+          : 'rgba(255,235,162,' + alpha * .94 + ')';
+        ctx.lineWidth = (glow ? 6.6 : 1.8) * density;
+        ctx.shadowBlur = glow ? 7 * density : 0;
+        ctx.shadowColor = '#f38329';
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(q.x, q.y);
+        ctx.stroke();
+      }
+    }
+    ctx.shadowBlur = 0;
+    for (const p of this.sparklers.values()) {
+      const q = at(p), radius = (9 + 1.5 * Math.sin(this.frame * 1.6)) * density;
+      const glowRadius = 43 * density;
+      const ground = ctx.createRadialGradient(q.x, q.y, 1, q.x, q.y, glowRadius);
+      ground.addColorStop(0, '#ffd19b59');
+      ground.addColorStop(1, '#ffc08700');
+      ctx.fillStyle = ground;
+      ctx.fillRect(q.x - glowRadius, q.y - glowRadius, glowRadius * 2, glowRadius * 2);
+      const halo = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, radius);
+      halo.addColorStop(0, '#fffef0');
+      halo.addColorStop(.27, '#ffedab');
+      halo.addColorStop(.55, '#ffb444af');
+      halo.addColorStop(1, '#ff970000');
+      ctx.fillStyle = halo;
+      ctx.fillRect(q.x - radius, q.y - radius, radius * 2, radius * 2);
     }
   }
 
@@ -438,17 +491,23 @@ export class World {
     this.frame++;
     this.stepBalls();
     this.stepWeather();
-    this.stepMagic();
+    this.developSnow();
+    for (const point of this.sparklers.values()) {
+      this.spark(point);
+      this.spark(point);
+    }
+    for (const trail of this.lightTrails) trail.life -= DT;
+    this.lightTrails = this.lightTrails.filter(trail => trail.life > 0);
     for (const p of this.dust) {
       p.x += p.vx * DT;
       p.y += p.vy * DT;
       p.z += p.vz * DT;
-      p.vz -= (p.kind === 'dust' ? 1.15 : .33) * DT;
+      p.vz -= (p.kind === 'dust' ? 1.15 : .92) * DT;
       p.vx *= p.kind === 'dust' ? .93 : .966;
       p.vy *= p.kind === 'dust' ? .93 : .966;
       p.life -= DT;
     }
-    this.dust = this.dust.filter(p => p.life > 0 && p.z >= 0);
+    this.dust = this.dust.filter(p => p.life > 0 && (p.z >= 0 || p.kind === 'spark'));
   }
 
   drawOverlay() {
@@ -464,14 +523,14 @@ export class World {
     const light = this.field.illumination ?? LIGHTS.sun;
     const snowColor = light.sun.map((component, index) =>
       Math.round((component * .77 + light.sky[index] * .23) * 255)).join(',');
-    const palette = ['236,160,63', '87,167,234', '240,186,114', '175,131,227'];
+    const palette = ['252,158,52', '255,216,136'];
     const dots = (p, alpha, glow) => {
       const screen = field.project(p.x, p.y, p.z);
       const x = screen.x * width, y = screen.y * height;
       if (x < -16 || y < -16 || x > width + 16 || y > height + 16) return;
       const r = p.size * density;
       const rgb = glow ? palette[p.shade] : snowColor;
-      if (glow || p.z > .61) {
+      if (glow || p.z > .74) {
         const radius = r * (glow ? 3.5 : 1.42);
         const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
         gradient.addColorStop(0, 'rgba(' + rgb + ',' + alpha + ')');
@@ -487,9 +546,9 @@ export class World {
         }
       } else {
         ctx.fillStyle = 'rgba(' + rgb + ',' + alpha + ')';
-        if (p.mass > .5 && r > 1.6) {
+        if (p.mass !== undefined && r > 1.1) {
           ctx.fillStyle = 'rgba(255,255,255,' + alpha + ')';
-          ctx.shadowColor = '#7899c273';
+          ctx.shadowColor = '#456d9bab';
           ctx.shadowBlur = 3 * density;
         }
         ctx.beginPath();
@@ -497,8 +556,8 @@ export class World {
         ctx.fill();
         ctx.shadowBlur = 0;
       }
-      if (p.kind !== 'magic') return;
-      const trail = field.project(p.x - p.vx * .074, p.y - p.vy * .074, p.z - p.vz * .074);
+      if (p.kind !== 'spark') return;
+      const trail = field.project(p.x - p.vx * .114, p.y - p.vy * .114, p.z - p.vz * .114);
       ctx.strokeStyle = 'rgba(' + rgb + ',' + alpha * .43 + ')';
       ctx.lineWidth = r * .65;
       ctx.beginPath();
@@ -506,10 +565,8 @@ export class World {
       ctx.lineTo(trail.x * width, trail.y * height);
       ctx.stroke();
     };
-    for (const p of this.flakes) dots(p, (.26 + p.mass * .54) * clamp(p.z * 10), false);
-    for (const p of this.dust) dots(p, p.kind === 'dust' ? clamp(p.life * 2.1) : clamp(p.life / p.total), p.kind === 'magic');
-    if (this.magic) {
-      for (const orb of this.orbs) dots(orb, .53 + .27 * Math.sin(this.frame * .069 + orb.seed), true);
-    }
+    for (const p of this.flakes) dots(p, (.54 + p.mass * .42) * clamp(p.z * 13), false);
+    for (const p of this.dust) dots(p, p.kind === 'dust' ? clamp(p.life * 2.9) : clamp(p.life / p.total), p.kind === 'spark');
+    this.drawSparkler(ctx, width, height, density);
   }
 }

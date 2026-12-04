@@ -7,12 +7,14 @@
   <meta name="theme-color" content="#dfe8ed">
   <title>雪地互动世界</title>
   <link rel="icon" href="./snow.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=7">
+  <link rel="stylesheet" href="./style.css?v=10">
 </head>
 <body>
   <main>
     <canvas id="snow" aria-label="雪地画布"></canvas>
     <canvas id="effects" aria-hidden="true"></canvas>
+    <canvas id="stamp-outline" aria-hidden="true" hidden></canvas>
+    <div id="hand-cursors" aria-hidden="true"></div>
     <div class="camera-control">
       <button id="camera" class="glass camera-button" type="button" aria-pressed="false">
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 4.4-2.5a.4.4 0 0 1 .6.35v8.3a.4.4 0 0 1-.6.35L16 14"/></svg>
@@ -32,15 +34,22 @@
       </div>
       <p id="camera-status" class="glass status" role="status" hidden></p>
     </div>
+    <div class="sound-controls" aria-label="声音设置" role="group">
+      <button id="effects-toggle" class="glass" type="button" aria-pressed="true" aria-label="雪地音效" title="雪地音效">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9h4l4-4v14l-4-4H4zM16 9a4 4 0 0 1 0 6m2.5-8a7 7 0 0 1 0 10"/></svg>
+      </button>
+      <button id="music-toggle" class="glass" type="button" aria-pressed="false" aria-label="背景音乐" title="背景音乐">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 17V6l11-2v11M9 9l11-2"/><ellipse cx="6.5" cy="17.6" rx="2.5" ry="1.9"/><ellipse cx="17.5" cy="15.7" rx="2.5" ry="1.9"/></svg>
+      </button>
+    </div>
     <button class="glass indicator" id="record-indicator" type="button" hidden aria-label="停止录制">
       <i></i><time id="record-time">0:00</time><span>停止</span>
     </button>
     <div class="controls">
       <p class="glass status general-status" id="notice" role="status" hidden></p>
-      <section class="glass panel" data-panel="draw" id="panel-draw" aria-label="书写方式" hidden>
-        <div class="choices" role="group" aria-label="手势书写模式">
-          <button type="button" data-dual="false" aria-pressed="true">单手书写</button>
-          <button type="button" data-dual="true" aria-pressed="false">双手书写</button>
+      <section class="glass panel" data-panel="draw" id="panel-draw" aria-label="书写设置" hidden>
+        <div class="sliders">
+          <label>笔宽 <input id="brush-width" type="range" min="50" max="220" value="100"><output for="brush-width">100%</output></label>
         </div>
         <p data-hint="draw"></p>
       </section>
@@ -57,13 +66,13 @@
       </section>
       <section class="glass panel" data-panel="snow" id="panel-snow" aria-label="雪花设置" hidden>
         <div class="sliders">
-          <label>数量 <input id="amount" data-weather="amount" type="range" min="0" max="100" value="18"><output for="amount">18</output></label>
-          <label>风向 <input id="wind" data-weather="wind" type="range" min="-100" max="100" value="-7"><output for="wind">左 7</output></label>
-          <label>速度 <input id="speed" data-weather="speed" type="range" min="0" max="100" value="27"><output for="speed">27</output></label>
+          <label>数量 <input id="amount" data-weather="amount" type="range" min="0" max="100" value="33"><output for="amount">33</output></label>
+          <label>风向 <input id="wind" data-weather="wind" type="range" min="-100" max="100" value="-8"><output for="wind">左 8</output></label>
+          <label>速度 <input id="speed" data-weather="speed" type="range" min="0" max="100" value="22"><output for="speed">22</output></label>
         </div>
         <p data-hint="snow"></p>
       </section>
-      <section class="glass panel" data-panel="magic" id="panel-magic" aria-label="魔法光点" hidden>
+      <section class="glass panel" data-panel="magic" id="panel-magic" aria-label="仙女棒" hidden>
         <p data-hint="magic"></p>
       </section>
       <section class="glass panel" data-panel="light" id="panel-light" aria-label="环境光线" hidden>
@@ -121,7 +130,7 @@
         <button data-tool="erase" aria-label="扫雪" aria-controls="panel-erase" data-tip="扫雪"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19.5H8.7L4 14.8a2.5 2.5 0 0 1 0-3.5l7-7a2.5 2.5 0 0 1 3.5 0l5.1 5a2.6 2.6 0 0 1 0 3.6l-6.7 6.6H21m-13-12 8.8 8.8"/></svg></button>
         <div class="divider"></div>
         <button data-tool="snow" aria-label="雪花" aria-controls="panel-snow" data-tip="雪花"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v20M3.3 7l17.4 10m0-10L3.3 17m6.4-13 2.3 2.3L14.3 4m-4.6 16 2.3-2.3 2.3 2.3M4 10l3.2-.8L6.4 6m11.2 12-.8-3.2L20 14m0-4-3.2-.8.8-3.2M6.4 18l.8-3.2L4 14"/></svg></button>
-        <button data-tool="magic" aria-label="魔法" aria-controls="panel-magic" data-tip="魔法"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13.7 9.5a4.7 4.7 0 0 0 3.2-3.2l.6-2 .6 2a4.7 4.7 0 0 0 3.2 3.2l2 .6-2 .6a4.7 4.7 0 0 0-3.2 3.2l-.6 2-.6-2a4.7 4.7 0 0 0-3.2-3.2l-2-.6 2-.6ZM4 20l9-9m-6 5 2 2M4 5h4M6 3v4M17 19h4m-2-2v4"/></svg></button>
+        <button data-tool="magic" aria-label="仙女棒" aria-controls="panel-magic" data-tip="仙女棒"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13.7 9.5a4.7 4.7 0 0 0 3.2-3.2l.6-2 .6 2a4.7 4.7 0 0 0 3.2 3.2l2 .6-2 .6a4.7 4.7 0 0 0-3.2 3.2l-.6 2-.6-2a4.7 4.7 0 0 0-3.2-3.2l-2-.6 2-.6ZM4 20l9-9m-6 5 2 2M4 5h4M6 3v4M17 19h4m-2-2v4"/></svg></button>
         <button data-tool="light" aria-label="光线" aria-controls="panel-light" data-tip="光线"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2m0-14-2 2M7 17l-2 2"/></svg></button>
         <div class="divider"></div>
         <button data-tool="works" aria-label="作品" aria-controls="panel-works" data-tip="作品"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.3" r="1.1"/><path d="m4 17 4.3-3.6 3.1 2.4 4.5-4.4 4.6 3.9"/></svg></button>
@@ -131,6 +140,6 @@
     </div>
     <p class="glass error" id="render-error" role="alert" hidden>此设备暂时无法渲染雪地。请使用支持 WebGL 2 的浏览器重新打开。</p>
   </main>
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=10"></script>
 </body>
 </html>

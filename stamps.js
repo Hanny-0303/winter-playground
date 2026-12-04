@@ -49,16 +49,30 @@ for (let i = 0; i < 6; i++) {
   branches.push([x, y, x + Math.cos(a - .8) * .25, y + Math.sin(a - .8) * .25, .064]);
 }
 
-function paw(x, y, dog) {
-  const toeWidth = dog ? .195 : .171;
-  return Math.min(
-    oval(x, y, 0, -.31, dog ? .51 : .47, dog ? .36 : .28),
-    oval(x, y, -.57, .12, toeWidth, .23, .39),
-    oval(x, y, -.23, .50, toeWidth, .24, .16),
-    oval(x, y, .23, .50, toeWidth, .24, -.16),
-    oval(x, y, .57, .12, toeWidth, .23, -.39)
-  );
+function catPaw(x, y) {
+  const toes = [
+    [-.52, .13, .139, .168, .30], [-.20, .42, .143, .176, .16],
+    [.20, .42, .143, .176, -.16], [.52, .13, .139, .168, -.30]
+  ];
+  const pads = toes.map(toe => oval(x, y, ...toe));
+  const claws = toes.map(([a, b, , , angle]) => {
+    const x1 = a - Math.sin(angle) * .088;
+    return segment(x, y, x1, b + .271, x1 - Math.sin(angle) * .063, b + .382, .047);
+  });
+  return Math.min(oval(x, y, 0, -.22, .41, .31),
+    oval(x, y, -.235, -.392, .192, .152), oval(x, y, .235, -.392, .192, .152),
+    ...pads, ...claws);
 }
+
+function dogPaw(x, y) {
+  const heel = Math.min(oval(x, y, 0, -.139, .27, .30),
+    oval(x, y, -.24, -.36, .287, .258, -.50), oval(x, y, .24, -.36, .287, .258, .50));
+  return Math.min(heel, oval(x, y, -.61, .13, .165, .253, .52),
+    oval(x, y, -.238, .54, .161, .30, .11), oval(x, y, .238, .54, .161, .30, -.11),
+    oval(x, y, .61, .13, .165, .253, -.52));
+}
+
+export const STAMP_RADIUS = .132;
 
 const ring = (x, y, cx, cy, rx, ry, width) => Math.abs(oval(x, y, cx, cy, rx, ry) - 1) / width;
 const smile = (x, y) => y < -.08 ? ring(x, y, 0, -.08, .45, .31, .24) : Infinity;
@@ -68,9 +82,9 @@ export const STAMPS = {
   star: { label: '星星', shape: star, icon: 'm12 2.7 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17l-5.6 2.9 1.1-6.2L3 9.3l6.2-.9Z' },
   flake: { label: '雪花', shape: (x, y) => Math.min(...branches.map(branch => segment(x, y, ...branch))),
     icon: 'M12 2v20M3.4 7l17.2 10M3.4 17 20.6 7M9 4l3 3 3-3M9 20l3-3 3 3M4 10l3.5-.8L7 5M17 19l-.5-4.2L20 14M4 14l3.5.8L7 19M17 5l-.5 4.2 3.5.8' },
-  cat: { label: '小猫爪印', shape: (x, y) => paw(x, y, false),
-    icon: 'M7 17c0-2.5 2.5-4.7 5-4.7s5 2.2 5 4.7c0 3-3.5 1.5-5 1.5S7 20 7 17ZM4.6 12c-1.1 0-1.8-.9-1.8-2s.7-1.7 1.6-1.7 2.1.8 2.1 2S5.8 12 4.6 12Zm4.5-2.8c-1 0-1.7-1.1-1.7-2.2s.6-2.1 1.6-2.1 1.8 1 1.8 2.1-.7 2.2-1.7 2.2Zm5.8 0c1 0 1.7-1.1 1.7-2.2S16 5 15 5s-1.8 1-1.8 2.1.7 2.1 1.7 2.1Zm4.5 2.8c1.1 0 1.8-.9 1.8-2s-.7-1.7-1.6-1.7-2.1.8-2.1 2 .7 1.7 1.9 1.7Z' },
-  dog: { label: '小狗爪印', shape: (x, y) => paw(x * .96, y * 1.02, true),
+  cat: { label: '小猫爪印', shape: catPaw,
+    icon: 'M3.8 6l.2-1m4.5-2 .2-1m6.6 1-.2-1m4.7 4-.2-1M7 17c0-2.5 2.5-4.7 5-4.7s5 2.2 5 4.7c0 3-3.5 1.5-5 1.5S7 20 7 17ZM4.6 12c-1.1 0-1.8-.9-1.8-2s.7-1.7 1.6-1.7 2.1.8 2.1 2S5.8 12 4.6 12Zm4.5-2.8c-1 0-1.7-1.1-1.7-2.2s.6-2.1 1.6-2.1 1.8 1 1.8 2.1-.7 2.2-1.7 2.2Zm5.8 0c1 0 1.7-1.1 1.7-2.2S16 5 15 5s-1.8 1-1.8 2.1.7 2.1 1.7 2.1Zm4.5 2.8c1.1 0 1.8-.9 1.8-2s-.7-1.7-1.6-1.7-2.1.8-2.1 2 .7 1.7 1.9 1.7Z' },
+  dog: { label: '小狗爪印', shape: dogPaw,
     icon: 'M6 17c0-2 3.4-5 6-5s6 3 6 5c0 1.8-1 3-2.5 3-1.8 0-2.3-.9-3.5-.9s-1.7.9-3.5.9C7 20 6 18.8 6 17ZM4 12c-2 0-2.8-4.3-.9-4.4 1.7-.1 3 4.4.9 4.4Zm4.8-2.6C6.2 9.4 6 4 8 4s3.2 5.4.8 5.4Zm6.4 0C17.8 9.4 18 4 16 4s-3.2 5.4-.8 5.4ZM20 12c2 0 2.8-4.3.9-4.4-1.7-.1-3 4.4-.9 4.4Z' },
   rabbit: { label: '小兔脚印', shape: (x, y) => Math.min(oval(x, y, -.43, .36, .26, .49, -.24),
       oval(x, y, .43, .36, .26, .49, .24), oval(x, y, -.22, -.61, .18, .26, .15), oval(x, y, .22, -.61, .18, .26, -.15)),
