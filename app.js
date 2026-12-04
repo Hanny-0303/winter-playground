@@ -1,243 +1,643 @@
-import { SnowField } from './snowfield.js';
-import { CameraTracking, PinchGesture } from './gestures.js';
+import { SnowField, LIGHTS } from './snowfield.js?v=7';
+import { CameraTracking } from './gestures.js?v=7';
+import { HandInput, HandPreview } from './hand-input.js?v=7';
+import { STAMPS } from './stamps.js';
+import { World, STEP } from './world.js?v=7';
+import { clockLabel, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=7';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('snow');
+const effects = byId('effects');
 const cameraButton = byId('camera');
 const cameraStatus = byId('camera-status');
-const undo = byId('undo');
-const reset = byId('reset');
-const guide = byId('guide');
-const resetPanel = byId('reset-panel');
-const write = byId('write');
-const hand = byId('hand');
-const pointer = byId('pointer');
-let snow;
-let mode = 'pointer';
-let pointerId = null;
-let trackingState = 'off';
+const errorMessage = byId('render-error');
+const dock = byId('dock');
+const panels = [...document.querySelectorAll('[data-panel]')];
+const toolButtons = [...document.querySelectorAll('[data-tool]')];
+const interactionTools = new Set(['draw', 'stamp', 'ball', 'erase', 'snow', 'magic']);
+const weatherInputs = [...document.querySelectorAll('[data-weather]')];
+const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(value, high));
+const round = (value) => Math.round(value * 10000) / 10000;
+const preview = new HandPreview(byId('hand-video'), byId('hand-bones'));
+
+const hints = {
+  draw: ['按住并拖动，在雪上写字。', '食指定位，拇指捏合落笔，松开抬笔。'],
+  stamp: ['选中图案，点击雪面盖章。', '选中图案，食指定位后捏合盖章。'],
+  ball: ['在空雪地按住拖动抓雪，来回揉圆，松开放下。按住雪球可推滚。', '双手靠近抓雪，反复合拢与分开揉圆，张开双手放下。单手捏合可推滚。'],
+  erase: ['按住并扫过笔迹或印章。', '张开手掌，左右扫过要擦除的地方。'],
+  snow: ['拖动滑块或在雪地拖动，调整雪势。', '张开手掌，上下调雪量，左右调风向，移动快慢改变雪速。'],
+  magic: ['按住并靠近光点，聚集后松开绽放。', '张开手掌靠近光点，握拢释放星光。']
+};
+
+let field, live, initialBounds;
+let journal = [];
+let recordingSince = null;
+let latest = loadRecording();
+let playback = null;
+let exporter = null;
+let mode = 'draw';
+let panel = null;
+let stamp = 'cat';
+let dual = false;
+let mouse = null;
+let cameraState = 'off';
+let previewOpen = true;
+let handCount = -1;
 let statusTimer = 0;
+let noticeTimer = 0;
+let lastTick = null;
+let spareTime = 0;
+let rendered = false;
+let cachedBallCount = -1;
+
+const hands = new HandInput({
+  begin: (id, point) => actionAt('begin', id, point, { mode, key: stamp }),
+  move: (id, point) => actionAt('move', id, point),
+  end: (id) => issue({ t: 'end', id }),
+  gather: (point) => actionAt('gather', null, point),
+  knead: (point, force) => actionAt('knead', null, point, { force }),
+  place: () => issue({ t: 'place' }),
+  weather: (dx, dy) => changeWeatherByGesture(dx, dy),
+  attract: (id, point) => actionAt('attract', id, point),
+  release: (id) => issue({ t: 'release', id })
+});
+
+const tracking = new CameraTracking(
+  byId('hand-video'),
+  (result, time, aspect) => {
+    preview.draw(result.landmarks);
+    updateHandCount(result.landmarks.length);
+    if (!playback && panel !== 'reset' && !mouse && errorMessage.hidden) hands.accept(result, time, aspect, mode, dual);
+  },
+  () => {
+    hands.reset();
+    preview.draw([]);
+    updateHandCount(0);
+  },
+  (error) => {
+    setCameraState('off');
+    sayCamera(error ? '手势追踪已中断，可以重新开启。' : '摄像头已断开，可以重新开启。');
+  }
+);
 
 try {
-  snow = new SnowField(canvas);
+  field = new SnowField(canvas);
+  live = new World(field, effects);
+  initialBounds = { ...live.bounds };
   connect();
+  requestAnimationFrame(tick);
 } catch (error) {
-  showRenderError(error);
+  renderError(error);
+}
+
+function issue(command) {
+  if (playback || !live) return;
+  live.handle(command);
+  journal.push([live.frame, command]);
+  syncHistory();
+}
+
+function actionAt(t, id, point, options = {}) {
+  const world = field.point(point.x, point.y);
+  issue({ t, id, x: round(world.x), y: round(world.y), ...options });
+}
+
+function tick(time) {
+  const elapsed = lastTick === null ? 0 : Math.min(132, time - lastTick);
+  lastTick = time;
+  if (document.hidden || !errorMessage.hidden) {
+    spareTime = 0;
+  } else if (!playback?.paused && !playback?.finished) {
+    spareTime += elapsed;
+    while (spareTime >= STEP) {
+      spareTime -= STEP;
+      if (playback) {
+        const current = playback;
+        const { events, end } = current.record;
+        while (current.index < events.length && events[current.index][0] <= current.world.frame) {
+          current.world.handle(events[current.index++][1]);
+        }
+        if (current.world.frame >= end) {
+          current.finished = true;
+          spareTime = 0;
+          break;
+        }
+        current.world.step();
+      } else {
+        live.step();
+      }
+    }
+    (playback?.world ?? live).drawOverlay();
+    if (exporter) {
+      if (field.frame) {
+        cancelAnimationFrame(field.frame);
+        field.frame = 0;
+        field.render();
+        playback.world.drawOverlay();
+      }
+      exporter.refresh();
+      if (playback.finished) {
+        const finished = exporter;
+        exporter = null;
+        finished.stop();
+      }
+    }
+    syncClock();
+    if (!rendered) {
+      updateWeather();
+      rendered = true;
+    }
+  }
+  requestAnimationFrame(tick);
 }
 
 function connect() {
-  const gesture = new PinchGesture({
-    begin: (point, time) => {
-      if (!guide.hidden || !resetPanel.hidden) return;
-      snow.begin(snow.point(point.x, point.y), time);
-      syncHistory();
-    },
-    extend: (point, time) => {
-      if (guide.hidden && resetPanel.hidden) snow.extend(snow.point(point.x, point.y), time);
-    },
-    end: () => {
-      snow.end();
-      syncHistory();
-    }
-  });
-
-  const tracking = new CameraTracking(
-    (landmarks, time, aspect) => {
-      if (mode === 'hand' && guide.hidden && resetPanel.hidden) gesture.accept(landmarks, time, aspect);
-    },
-    () => gesture.clear(),
-    (error) => {
-      setCameraState('off');
-      setMode('pointer');
-      showStatus(error ? '手势追踪已中断，可以重新开启。' : '摄像头已断开，可以重新开启。');
-    }
-  );
-
-  function stopInput() {
-    gesture.clear();
-    if (pointerId !== null && canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
-    pointerId = null;
-    snow.end();
-    syncHistory();
+  buildStampPicker();
+  for (const tool of toolButtons) {
+    tool.type = 'button';
+    tool.addEventListener('click', () => selectTool(tool.dataset.tool));
   }
-
-  function setMode(next) {
-    stopInput();
-    mode = next;
-    pointer.setAttribute('aria-pressed', String(next === 'pointer'));
-    hand.setAttribute('aria-pressed', String(next === 'hand'));
-    byId('instruction').textContent = next === 'pointer'
-      ? '按住并拖动，在雪上写字。'
-      : '食指指向雪面，捏合拇指落笔，松开抬笔。';
-  }
-
-  function setCameraState(state) {
-    trackingState = state;
-    const active = state === 'on';
-    cameraButton.setAttribute('aria-pressed', String(active));
-    cameraButton.querySelector('span').textContent =
-      state === 'loading' ? '正在开启…' : active ? '关闭手势' : '开启手势';
-  }
-
-  function stopCamera() {
-    tracking.stop();
-    setCameraState('off');
-    setMode('pointer');
-  }
-
-  async function openCamera() {
-    if (trackingState !== 'off') {
-      setPanel(null);
-      return;
-    }
-    setPanel(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      showStatus('当前窗口无法使用摄像头，可以用鼠标或触控书写。');
-      return;
-    }
-    clearStatus();
-    setCameraState('loading');
-    try {
-      if (!await tracking.start()) return;
-      setCameraState('on');
-      setMode('hand');
-      showStatus('食指指向雪面，捏合落笔，松开抬笔。', 6200);
-    } catch (error) {
-      setCameraState('off');
-      setMode('pointer');
-      if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
-        showStatus('摄像头权限尚未开启。允许访问后可重试。');
-      } else if (error.name === 'NotFoundError' || error.name === 'NotReadableError') {
-        showStatus('摄像头暂时不可用，可以继续用鼠标或触控书写。');
-      } else {
-        console.error(error);
-        showStatus('手势识别加载失败，可以重试或用鼠标书写。');
+  for (const button of document.querySelectorAll('[data-dual]')) {
+    button.addEventListener('click', () => {
+      endInputs();
+      dual = button.dataset.dual === 'true';
+      for (const option of document.querySelectorAll('[data-dual]')) {
+        option.setAttribute('aria-pressed', String(option.dataset.dual === String(dual)));
       }
-    }
-  }
-
-  function setPanel(panel) {
-    stopInput();
-    guide.hidden = panel !== guide;
-    resetPanel.hidden = panel !== resetPanel;
-    write.setAttribute('aria-expanded', String(panel === guide));
-    reset.setAttribute('aria-expanded', String(panel === resetPanel));
-  }
-
-  function undoStroke() {
-    setPanel(null);
-    snow.undo();
-    syncHistory();
-  }
-
-  cameraButton.addEventListener('click', () => {
-    if (trackingState === 'off') {
-      openCamera();
-    } else {
-      stopCamera();
-      clearStatus();
-    }
-  });
-  pointer.addEventListener('click', () => {
-    stopCamera();
-    clearStatus();
-    setPanel(null);
-  });
-  hand.addEventListener('click', openCamera);
-  write.addEventListener('click', () => setPanel(guide.hidden ? guide : null));
-  undo.addEventListener('click', undoStroke);
-  reset.addEventListener('click', () => setPanel(resetPanel.hidden ? resetPanel : null));
-  byId('confirm-reset').addEventListener('click', () => {
-    setPanel(null);
-    snow.reset();
-    syncHistory();
-    write.focus();
-  });
-
-  canvas.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || pointerId !== null) return;
-    if (!guide.hidden || !resetPanel.hidden) {
-      setPanel(null);
-      return;
-    }
-    if (mode !== 'pointer' || !byId('render-error').hidden) return;
-    clearStatus();
-    canvas.setPointerCapture(event.pointerId);
-    pointerId = event.pointerId;
-    snow.begin(fromPointer(event), event.timeStamp);
-    syncHistory();
-  });
-  canvas.addEventListener('pointermove', (event) => {
-    if (event.pointerId !== pointerId) return;
-    const samples = event.getCoalescedEvents?.();
-    for (const sample of samples?.length ? samples : [event]) snow.extend(fromPointer(sample), sample.timeStamp);
-  });
-  canvas.addEventListener('pointerup', (event) => {
-    if (pointerId !== event.pointerId) return;
-    snow.extend(fromPointer(event), event.timeStamp);
-    stopInput();
-  });
-  for (const type of ['pointercancel', 'lostpointercapture']) {
-    canvas.addEventListener(type, (event) => {
-      if (pointerId === event.pointerId) stopInput();
+      say(dual ? '已开启双手书写' : '已切换到单手书写');
+      syncHints();
     });
   }
+  for (const button of document.querySelectorAll('[data-light]')) {
+    button.addEventListener('click', () => {
+      issue({ t: 'light', key: button.dataset.light });
+      for (const option of document.querySelectorAll('[data-light]')) {
+        option.setAttribute('aria-pressed', String(option === button));
+      }
+      say(button.textContent.trim());
+      setPanel(null);
+    });
+  }
+  for (const input of weatherInputs) {
+    input.addEventListener('input', () => setWeather(input.dataset.weather, Number(input.value)));
+  }
+  for (const button of document.querySelectorAll('[data-works]')) {
+    button.addEventListener('click', () => {
+      const type = button.dataset.works;
+      byId('works-image').hidden = type !== 'image';
+      byId('works-record').hidden = type !== 'record';
+      for (const option of document.querySelectorAll('[data-works]')) {
+        option.setAttribute('aria-pressed', String(option === button));
+      }
+    });
+  }
+  byId('undo').addEventListener('click', undo);
+  byId('confirm-reset').addEventListener('click', () => {
+    endInputs();
+    issue({ t: 'reset' });
+    setPanel(null);
+    dock.querySelector('[data-tool="draw"]').focus();
+  });
+  byId('save-image').addEventListener('click', () => {
+    field.render();
+    live.drawOverlay();
+    saveImage(field, effects, byId('card-frame').value, byId('card-date').checked,
+      () => say('保存图片失败，请重试。'));
+  });
+  byId('record').addEventListener('click', toggleRecording);
+  byId('record-indicator').addEventListener('click', toggleRecording);
+  byId('replay').addEventListener('click', () => startPlayback(false));
+  byId('video').addEventListener('click', () => startPlayback(true));
+  byId('pause').addEventListener('click', togglePlayback);
+  byId('replay-again').addEventListener('click', restartPlayback);
+  byId('end-playback').addEventListener('click', endPlayback);
+  cameraButton.addEventListener('click', () => cameraState === 'off' ? startCamera() : stopCamera());
+  byId('preview-toggle').addEventListener('click', () => {
+    previewOpen = !previewOpen;
+    syncPreview();
+  });
+  canvas.addEventListener('pointerdown', pointerDown);
+  canvas.addEventListener('pointermove', pointerMove);
+  canvas.addEventListener('pointerup', pointerEnd);
+  canvas.addEventListener('pointercancel', pointerEnd);
+  canvas.addEventListener('lostpointercapture', pointerEnd);
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') setPanel(null);
-    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+    if (event.key === 'Escape') {
+      if (playback) endPlayback();
+      else setPanel(null);
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && !playback) {
       event.preventDefault();
-      undoStroke();
+      undo();
     }
   });
-  window.addEventListener('blur', stopInput);
-  window.addEventListener('resize', () => { stopInput(); snow.redraw(); });
+  window.addEventListener('blur', endInputs);
   window.addEventListener('pagehide', stopCamera);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stopInput(); });
+  window.addEventListener('resize', () => {
+    endInputs();
+    if (!playback) {
+      const dimensions = field.dimensions();
+      if (Math.abs(live.bounds.width - dimensions.width) > .001 || Math.abs(live.bounds.height - dimensions.height) > .001) {
+        issue({ t: 'bounds', value: dimensions });
+      }
+    }
+    field.redraw();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) endInputs();
+    lastTick = null;
+  });
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
+    if (playback) endPlayback();
     stopCamera();
-    showRenderError();
+    renderError();
   });
   canvas.addEventListener('webglcontextrestored', () => {
     try {
-      snow = snow.restore();
-      byId('render-error').hidden = true;
-      cameraButton.disabled = write.disabled = false;
+      field = field.restore();
+      live.field = field;
+      errorMessage.hidden = true;
+      cameraButton.disabled = false;
+      for (const button of toolButtons) button.disabled = false;
       syncHistory();
     } catch (error) {
-      showRenderError(error);
+      renderError(error);
     }
   });
+
+  for (const name of ['replay', 'video']) byId(name).disabled = !latest;
+  if (latest) byId('record-label').textContent = '最近一次录制 ' + clockLabel(latest.end);
+  setPanel(null);
+  syncHints();
+  syncHistory();
 }
 
-function fromPointer(event) {
-  const { left, top, width, height } = canvas.getBoundingClientRect();
-  return snow.point(
-    Math.max(0, Math.min(1, (event.clientX - left) / width)),
-    Math.max(0, Math.min(1, (event.clientY - top) / height))
-  );
+function buildStampPicker() {
+  const picker = byId('stamp-options');
+  for (const [name, info] of Object.entries(STAMPS)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.stamp = name;
+    button.setAttribute('aria-pressed', String(name === stamp));
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', info.icon);
+    svg.append(path);
+    button.append(svg, document.createTextNode(info.label));
+    button.addEventListener('click', () => {
+      stamp = name;
+      for (const sibling of picker.children) sibling.setAttribute('aria-pressed', String(sibling === button));
+      setPanel(null);
+    });
+    picker.append(button);
+  }
+}
+
+function selectTool(tool) {
+  endInputs();
+  if (interactionTools.has(tool) && tool !== mode) {
+    if (mode === 'magic') issue({ t: 'magic', value: false });
+    mode = tool;
+    if (mode === 'magic') issue({ t: 'magic', value: true });
+  }
+  setPanel(panel === tool ? null : tool);
+}
+
+function setPanel(name) {
+  panel = name;
+  for (const element of panels) element.hidden = element.dataset.panel !== name;
+  for (const button of toolButtons) {
+    const tool = button.dataset.tool;
+    button.setAttribute('aria-expanded', String(tool === name));
+    if (interactionTools.has(tool)) button.setAttribute('aria-pressed', String(tool === mode));
+  }
+}
+
+function syncHints() {
+  for (const element of document.querySelectorAll('[data-hint]')) {
+    const tool = element.dataset.hint;
+    element.textContent = cameraState === 'on' && tool === 'draw' && dual
+      ? '两手各自捏合落笔，可以同时写，松开各自抬笔。'
+      : hints[tool][cameraState === 'on' ? 1 : 0];
+  }
 }
 
 function syncHistory() {
-  const unavailable = !byId('render-error').hidden;
-  undo.disabled = unavailable || !snow.canUndo;
-  reset.disabled = unavailable || !snow.canReset;
+  if (!live) return;
+  byId('undo').disabled = !live.canUndo || !errorMessage.hidden;
+  byId('reset').disabled = !live.canReset || !errorMessage.hidden;
+  if (live.balls.length !== cachedBallCount) {
+    cachedBallCount = live.balls.length;
+    byId('ball-count').textContent = '雪地上有 ' + cachedBallCount + ' 个雪球';
+  }
 }
 
-function clearStatus() {
-  clearTimeout(statusTimer);
-  cameraStatus.hidden = true;
+function undo() {
+  endInputs();
+  issue({ t: 'undo' });
+  setPanel(null);
 }
 
-function showStatus(message, delay) {
-  clearStatus();
-  cameraStatus.textContent = message;
-  cameraStatus.hidden = false;
-  if (delay) statusTimer = setTimeout(clearStatus, delay);
-}
-
-function showRenderError(error) {
+function renderError(error) {
   if (error) console.error(error);
-  byId('render-error').hidden = false;
-  cameraButton.disabled = write.disabled = undo.disabled = reset.disabled = true;
+  errorMessage.hidden = false;
+  cameraButton.disabled = true;
+  for (const button of dock.querySelectorAll('button')) button.disabled = true;
+}
+
+function say(message, delay = 3000) {
+  clearTimeout(noticeTimer);
+  const notice = byId('notice');
+  notice.textContent = message;
+  notice.hidden = false;
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, delay);
+}
+
+function sayCamera(message, delay = 6300) {
+  clearTimeout(statusTimer);
+  cameraStatus.textContent = message;
+  cameraStatus.hidden = !message;
+  if (message) statusTimer = setTimeout(() => { cameraStatus.hidden = true; }, delay);
+}
+
+function setCameraState(state) {
+  cameraState = state;
+  cameraButton.setAttribute('aria-pressed', String(state === 'on'));
+  cameraButton.querySelector('span').textContent =
+    state === 'loading' ? '正在开启…' : state === 'on' ? '关闭手势' : '开启手势';
+  byId('camera-preview').hidden = state !== 'on';
+  syncHints();
+}
+
+async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    sayCamera('当前窗口无法使用摄像头，可以用鼠标或触控书写。');
+    return;
+  }
+  endInputs();
+  setCameraState('loading');
+  sayCamera('');
+  try {
+    if (!await tracking.start()) return;
+    previewOpen = true;
+    syncPreview();
+    setCameraState('on');
+    updateHandCount(0);
+    sayCamera('食指定位，捏合落笔，松开抬笔。');
+  } catch (error) {
+    if (cameraState !== 'loading') return;
+    setCameraState('off');
+    if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
+      sayCamera('摄像头权限尚未开启。允许访问后可重试。');
+    } else if (error.name === 'NotFoundError' || error.name === 'NotReadableError') {
+      sayCamera('摄像头暂时不可用，可以继续用鼠标或触控书写。');
+    } else {
+      console.error(error);
+      sayCamera('手势识别加载失败，可以重试或用鼠标书写。');
+    }
+  }
+}
+
+function stopCamera() {
+  tracking.stop();
+  setCameraState('off');
+  sayCamera('');
+}
+
+function updateHandCount(count) {
+  if (count === handCount) return;
+  handCount = count;
+  byId('hands-status').textContent = count ? '已识别 ' + count + ' 只手' : '等待手部进入画面';
+}
+
+function syncPreview() {
+  byId('camera-feed').hidden = !previewOpen;
+  const toggle = byId('preview-toggle');
+  toggle.setAttribute('aria-expanded', String(previewOpen));
+  toggle.setAttribute('aria-label', previewOpen ? '收起摄像头画面' : '展开摄像头画面');
+}
+
+function normalized(event) {
+  const { left, top, width, height } = canvas.getBoundingClientRect();
+  return { x: clamp((event.clientX - left) / width), y: clamp((event.clientY - top) / height) };
+}
+
+function pointerDown(event) {
+  if (event.button !== 0 || mouse || playback || !errorMessage.hidden) return;
+  if (panel === 'reset') {
+    setPanel(null);
+    return;
+  }
+  setPanel(null);
+  hands.reset();
+  const point = normalized(event);
+  const world = field.point(point.x, point.y);
+  canvas.setPointerCapture(event.pointerId);
+  mouse = { id: event.pointerId, mode, start: point, point, forming: false, energy: 0, direction: null };
+  if (mode === 'magic') actionAt('attract', 'mouse', point);
+  else if (mode === 'ball') {
+    mouse.grabbing = !!field.hitBall(world.x, world.y);
+    if (mouse.grabbing) actionAt('begin', 'mouse', point, { mode });
+  } else if (mode !== 'snow') {
+    actionAt('begin', 'mouse', point, { mode, key: stamp });
+  }
+}
+
+function pointerMove(event) {
+  if (event.pointerId !== mouse?.id) return;
+  const events = event.getCoalescedEvents?.();
+  for (const sample of events?.length ? events : [event]) tracePointer(normalized(sample));
+}
+
+function tracePointer(point) {
+  const dx = point.x - mouse.point.x, dy = point.y - mouse.point.y;
+  const delta = Math.hypot(dx, dy);
+  if (mouse.mode === 'snow') changeWeatherByGesture(dx, dy);
+  else if (mouse.mode === 'magic') actionAt('attract', 'mouse', point);
+  else if (mouse.mode === 'ball' && !mouse.grabbing) {
+    if (!mouse.forming && Math.hypot(point.x - mouse.start.x, point.y - mouse.start.y) > .026) {
+      mouse.forming = true;
+      actionAt('gather', 'mouse', point);
+    } else if (mouse.forming) {
+      mouse.energy += delta;
+      const direction = Math.abs(dx) >= Math.abs(dy) ? Math.sign(dx) : Math.sign(dy);
+      const turning = mouse.direction !== null && direction !== mouse.direction && delta > .005;
+      const force = turning && mouse.energy > .027 ? 1 : mouse.energy > .083 ? .45 : 0;
+      if (force) mouse.energy = 0;
+      if (delta > .003) mouse.direction = direction;
+      if (delta > .0014) actionAt('knead', 'mouse', point, { force });
+    }
+  } else if (mouse.mode !== 'stamp') {
+    actionAt('move', 'mouse', point);
+  }
+  mouse.point = point;
+}
+
+function pointerEnd(event) {
+  if (event.pointerId !== mouse?.id) return;
+  if (event.type === 'pointerup') tracePointer(normalized(event));
+  endPointer();
+}
+
+function endPointer() {
+  if (!mouse) return;
+  const current = mouse;
+  mouse = null;
+  if (canvas.hasPointerCapture(current.id)) canvas.releasePointerCapture(current.id);
+  if (current.mode === 'magic') issue({ t: 'release', id: 'mouse' });
+  else if (current.forming) issue({ t: 'place' });
+  else issue({ t: 'end', id: 'mouse' });
+}
+
+function endInputs() {
+  hands.reset();
+  endPointer();
+}
+
+function setWeather(key, value) {
+  if (Math.abs(live.weather[key] - value) < .001) return;
+  issue({ t: 'weather', key, value: round(value) });
+  updateWeather();
+}
+
+function updateWeather() {
+  for (const input of weatherInputs) {
+    const key = input.dataset.weather;
+    const value = Math.round(live.weather[key]);
+    input.value = String(value);
+    input.parentElement.querySelector('output').value = key === 'wind'
+      ? value === 0 ? '无风' : (value < 0 ? '左 ' : '右 ') + Math.abs(value)
+      : String(value);
+  }
+}
+
+function changeWeatherByGesture(dx, dy) {
+  const gain = Math.hypot(dx, dy);
+  if (gain < .0016 || gain > .24) return;
+  const { amount, wind, speed } = live.weather;
+  if (Math.abs(dy) > .002) setWeather('amount', clamp(amount - dy * 172, 0, 100));
+  if (Math.abs(dx) > .002) setWeather('wind', clamp(wind + dx * 240, -100, 100));
+  setWeather('speed', clamp(speed * .9 + gain * 225, 0, 100));
+}
+
+function toggleRecording() {
+  if (recordingSince === null) {
+    recordingSince = live.frame;
+    setPanel(null);
+    say('已开始录制');
+  } else {
+    endInputs();
+    const firstEvent = journal.find(([frame, command]) => command.t !== 'bounds' && frame <= recordingSince);
+    const offset = firstEvent ? firstEvent[0] : recordingSince;
+    let initial = initialBounds;
+    for (const [frame, command] of journal) {
+      if (frame >= offset) break;
+      if (command.t === 'bounds') initial = command.value;
+    }
+    const events = journal.filter(([frame]) => frame >= offset).map(([frame, command]) => [frame - offset, command]);
+    latest = { version: 2, initial, end: Math.max(1, live.frame - offset), events };
+    const saved = saveRecording(latest);
+    recordingSince = null;
+    byId('record-label').textContent = '最近一次录制 ' + clockLabel(latest.end);
+    say(saved ? '录制已保存' : '录制已保留在当前页面');
+  }
+  const active = recordingSince !== null;
+  byId('record-indicator').hidden = !active;
+  byId('record').textContent = active ? '停止录制' : '开始录制';
+  byId('replay').disabled = active || !latest;
+  byId('video').disabled = active || !latest;
+  syncClock();
+}
+
+function startPlayback(video) {
+  if (!latest || playback) return;
+  endInputs();
+  setPanel(null);
+  const pixels = field.pixels;
+  field.pixels = new Uint8Array(pixels.length);
+  playback = {
+    record: latest, pixels, world: new World(field, effects), index: 0, paused: false, finished: false,
+    light: live.light, snowfall: live.snowLoad
+  };
+  restartPlayback();
+  byId('playback').hidden = false;
+  dock.hidden = true;
+  if (video) {
+    try {
+      field.render();
+      playback.world.drawOverlay();
+      exporter = new VideoExport(field, effects, (complete, cancelled) => {
+        if (cancelled) return;
+        byId('playback-label').textContent = '作品回放';
+        byId('replay-again').disabled = false;
+        byId('end-playback').textContent = '退出回放';
+        say(complete ? '视频已导出' : '视频导出失败，请重试。');
+      });
+      byId('playback-label').textContent = '正在导出视频';
+      byId('pause').disabled = true;
+      byId('replay-again').disabled = true;
+      byId('end-playback').textContent = '退出 / 取消导出';
+    } catch (error) {
+      console.error(error);
+      endPlayback();
+      say('当前浏览器不能录制雪地视频，可以继续回放和保存图片。', 5300);
+    }
+  }
+}
+
+function restartPlayback() {
+  if (!playback || exporter) return;
+  playback.world.clear(playback.record.initial);
+  playback.index = 0;
+  playback.paused = false;
+  playback.finished = false;
+  spareTime = 0;
+  lastTick = null;
+  syncClock();
+}
+
+function togglePlayback() {
+  if (!playback || exporter || playback.finished) return;
+  playback.paused = !playback.paused;
+  lastTick = null;
+  syncClock();
+}
+
+function endPlayback() {
+  if (!playback) return;
+  if (exporter) {
+    exporter.stop(true);
+    exporter = null;
+  }
+  field.replaceTerrain(playback.pixels);
+  field.illumination = LIGHTS[playback.light];
+  field.snowfall = Math.min(1, playback.snowfall);
+  live.syncBalls();
+  playback = null;
+  spareTime = 0;
+  lastTick = null;
+  dock.hidden = false;
+  byId('playback').hidden = true;
+  byId('playback-label').textContent = '作品回放';
+  byId('replay-again').disabled = false;
+  byId('end-playback').textContent = '退出回放';
+}
+
+function syncClock() {
+  if (recordingSince !== null) {
+    const time = clockLabel(live.frame - recordingSince);
+    if (byId('record-time').textContent !== time) byId('record-time').textContent = time;
+  }
+  if (!playback) return;
+  const progress = byId('playback-progress');
+  progress.max = Math.max(1, playback.record.end);
+  progress.value = Math.min(playback.world.frame, playback.record.end);
+  const time = clockLabel(playback.world.frame) + ' / ' + clockLabel(playback.record.end);
+  if (byId('playback-time').textContent !== time) byId('playback-time').textContent = time;
+  const pause = byId('pause');
+  pause.disabled = !!exporter || playback.finished;
+  pause.textContent = playback.paused ? '继续' : '暂停';
 }
