@@ -75,7 +75,8 @@ export class PinchGesture {
 }
 
 export class CameraTracking {
-  constructor(onFrame, onPause, onFailure) {
+  constructor(video, onFrame, onPause, onFailure) {
+    this.previewVideo = video;
     this.onFrame = onFrame;
     this.onPause = onPause;
     this.onFailure = onFailure;
@@ -85,10 +86,16 @@ export class CameraTracking {
 
   async start() {
     const generation = ++this.generation;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'user' }
-    });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'user' }
+      });
+    } catch (error) {
+      if (generation !== this.generation) return false;
+      throw error;
+    }
     if (generation !== this.generation) {
       stream.getTracks().forEach(track => track.stop());
       return false;
@@ -97,7 +104,7 @@ export class CameraTracking {
     const [track] = stream.getVideoTracks();
     track.addEventListener('ended', () => this.interrupted(generation));
     track.addEventListener('mute', () => this.onPause());
-    const video = document.createElement('video');
+    const video = this.previewVideo;
     video.muted = true;
     video.playsInline = true;
     video.srcObject = stream;
@@ -111,7 +118,7 @@ export class CameraTracking {
       if (generation !== this.generation) return false;
       const model = await HandLandmarker.createFromOptions(wasm, {
         baseOptions: { modelAssetPath: asset('hand_landmarker.task'), delegate: 'CPU' },
-        runningMode: 'VIDEO', numHands: 1,
+        runningMode: 'VIDEO', numHands: 2,
         minHandDetectionConfidence: .62, minHandPresenceConfidence: .6, minTrackingConfidence: .62
       });
       if (generation !== this.generation) {
@@ -142,7 +149,7 @@ export class CameraTracking {
         this.mediaTime = video.currentTime;
         try {
           const result = this.model.detectForVideo(video, now);
-          this.onFrame(result.landmarks[0], now, video.videoWidth / video.videoHeight);
+          this.onFrame(result, now, video.videoWidth / video.videoHeight);
         } catch (error) {
           this.interrupted(generation, error);
           return;

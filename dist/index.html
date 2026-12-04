@@ -3,49 +3,134 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="在厚厚的雪地上，用指尖写下你的冬日笔迹。">
+  <meta name="description" content="在厚厚的雪地上写字、盖章、揉雪球，留下你的冬日作品。">
   <meta name="theme-color" content="#dfe8ed">
   <title>雪地互动世界</title>
   <link rel="icon" href="./snow.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=7">
 </head>
 <body>
   <main>
     <canvas id="snow" aria-label="雪地画布"></canvas>
+    <canvas id="effects" aria-hidden="true"></canvas>
     <div class="camera-control">
       <button id="camera" class="glass camera-button" type="button" aria-pressed="false">
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 4.4-2.5a.4.4 0 0 1 .6.35v8.3a.4.4 0 0 1-.6.35L16 14"/></svg>
         <span>开启手势</span>
       </button>
+      <div id="camera-preview" class="glass preview" aria-label="摄像头和手部关键点预览" hidden>
+        <div id="camera-feed">
+          <video id="hand-video" muted playsinline aria-hidden="true"></video>
+          <canvas id="hand-bones" aria-hidden="true"></canvas>
+        </div>
+        <div class="preview-footer">
+          <span id="hands-status">等待手部进入画面</span>
+          <button id="preview-toggle" type="button" aria-label="收起摄像头画面" aria-expanded="true" aria-controls="camera-feed">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></svg>
+          </button>
+        </div>
+      </div>
       <p id="camera-status" class="glass status" role="status" hidden></p>
     </div>
+    <button class="glass indicator" id="record-indicator" type="button" hidden aria-label="停止录制">
+      <i></i><time id="record-time">0:00</time><span>停止</span>
+    </button>
     <div class="controls">
-      <section class="glass panel" id="guide" aria-label="书写方式" hidden>
-        <div class="choices" role="group" aria-label="选择书写方式">
-          <button id="pointer" type="button" aria-pressed="true">鼠标 / 触控</button>
-          <button id="hand" type="button" aria-pressed="false">单手手势</button>
+      <p class="glass status general-status" id="notice" role="status" hidden></p>
+      <section class="glass panel" data-panel="draw" id="panel-draw" aria-label="书写方式" hidden>
+        <div class="choices" role="group" aria-label="手势书写模式">
+          <button type="button" data-dual="false" aria-pressed="true">单手书写</button>
+          <button type="button" data-dual="true" aria-pressed="false">双手书写</button>
         </div>
-        <p id="instruction">按住并拖动，在雪上写字。</p>
+        <p data-hint="draw"></p>
       </section>
-      <section class="glass panel reset-panel" id="reset-panel" aria-label="清空雪地" hidden>
+      <section class="glass panel" data-panel="stamp" id="panel-stamp" aria-label="雪地印章" hidden>
+        <div id="stamp-options" class="stamp-options" role="group" aria-label="选择图案"></div>
+        <p data-hint="stamp"></p>
+      </section>
+      <section class="glass panel" data-panel="ball" id="panel-ball" aria-label="雪球" hidden>
+        <p data-hint="ball"></p>
+        <p class="secondary" id="ball-count" aria-live="polite">雪地上有 0 个雪球</p>
+      </section>
+      <section class="glass panel" data-panel="erase" id="panel-erase" aria-label="扫雪" hidden>
+        <p data-hint="erase"></p>
+      </section>
+      <section class="glass panel" data-panel="snow" id="panel-snow" aria-label="雪花设置" hidden>
+        <div class="sliders">
+          <label>数量 <input id="amount" data-weather="amount" type="range" min="0" max="100" value="18"><output for="amount">18</output></label>
+          <label>风向 <input id="wind" data-weather="wind" type="range" min="-100" max="100" value="-7"><output for="wind">左 7</output></label>
+          <label>速度 <input id="speed" data-weather="speed" type="range" min="0" max="100" value="27"><output for="speed">27</output></label>
+        </div>
+        <p data-hint="snow"></p>
+      </section>
+      <section class="glass panel" data-panel="magic" id="panel-magic" aria-label="魔法光点" hidden>
+        <p data-hint="magic"></p>
+      </section>
+      <section class="glass panel" data-panel="light" id="panel-light" aria-label="环境光线" hidden>
+        <div class="light-options" role="group" aria-label="选择光线">
+          <button type="button" data-light="sun" aria-pressed="true"><i></i>晴天</button>
+          <button type="button" data-light="cloud" aria-pressed="false"><i></i>阴天</button>
+          <button type="button" data-light="dusk" aria-pressed="false"><i></i>黄昏</button>
+          <button type="button" data-light="moon" aria-pressed="false"><i></i>月光</button>
+        </div>
+      </section>
+      <section class="glass panel works" data-panel="works" id="panel-works" aria-label="雪地作品" hidden>
+        <div class="choices" role="group" aria-label="作品类型">
+          <button type="button" data-works="image" aria-pressed="true">图片与许愿卡</button>
+          <button type="button" data-works="record" aria-pressed="false">创作录制</button>
+        </div>
+        <div id="works-image">
+          <div class="card-settings">
+            <label>边框
+              <select id="card-frame">
+                <option value="none">原图</option>
+                <option value="linen">雪白细框</option>
+                <option value="glacier">雾蓝明信片</option>
+              </select>
+            </label>
+            <label class="check"><input id="card-date" type="checkbox"> 日期</label>
+          </div>
+          <button type="button" class="action" id="save-image">保存 PNG</button>
+        </div>
+        <div id="works-record" hidden>
+          <div class="record-actions">
+            <button type="button" class="action" id="record">开始录制</button>
+            <button type="button" id="replay" disabled>回放作品</button>
+            <button type="button" id="video" disabled>导出视频</button>
+          </div>
+          <p class="secondary" id="record-label">回放从干净雪地开始</p>
+        </div>
+      </section>
+      <section class="glass panel reset-panel" data-panel="reset" id="reset-panel" aria-label="清空雪地" hidden>
         <p>重新铺平这片雪地？</p>
-        <button id="confirm-reset" type="button">铺平雪地</button>
+        <button class="action" id="confirm-reset" type="button">铺平雪地</button>
       </section>
-      <nav class="glass dock" aria-label="雪地工具">
-        <button id="write" type="button" aria-label="书写方式" aria-expanded="false" aria-controls="guide" data-tip="书写方式">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m13.5 6.5 4 4m-12 8 1-4.2L16 4.7a2.8 2.8 0 0 1 4 4L10.4 18zM4 21h15"/></svg>
-        </button>
+      <section class="glass panel playback" id="playback" aria-label="回放控制" hidden>
+        <div class="playback-header"><span id="playback-label">作品回放</span><time id="playback-time">0:00 / 0:00</time></div>
+        <progress id="playback-progress" aria-label="回放进度" max="1" value="0"></progress>
+        <div class="record-actions">
+          <button id="pause" type="button">暂停</button>
+          <button id="replay-again" type="button">从头播放</button>
+          <button id="end-playback" type="button">退出回放</button>
+        </div>
+      </section>
+      <nav class="glass dock" id="dock" aria-label="雪地工具">
+        <button data-tool="draw" aria-label="创作" aria-controls="panel-draw" data-tip="创作"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m13.5 6.5 4 4m-12 8 1-4.2L16 4.7a2.8 2.8 0 0 1 4 4L10.4 18zM4 21h15"/></svg></button>
+        <button data-tool="stamp" aria-label="印章" aria-controls="panel-stamp" data-tip="印章"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8.3 12c1-1.4 1.2-2.4.4-4.2A3.6 3.6 0 1 1 15.3 8c-.7 1.8-.6 2.8.4 4M5.8 12h12.4a2 2 0 0 1 2 2v3H3.8v-3a2 2 0 0 1 2-2ZM5 20h14"/></svg></button>
+        <button data-tool="ball" aria-label="雪球" aria-controls="panel-ball" data-tip="雪球"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="13.6" r="5.8"/><path d="M13.1 7.7A4 4 0 1 1 17 14m-9.9-1.4h.01m3.4 2.6h.01m-3.3 1.2h.01m10.1-7.7h.01"/></svg></button>
+        <button data-tool="erase" aria-label="扫雪" aria-controls="panel-erase" data-tip="扫雪"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19.5H8.7L4 14.8a2.5 2.5 0 0 1 0-3.5l7-7a2.5 2.5 0 0 1 3.5 0l5.1 5a2.6 2.6 0 0 1 0 3.6l-6.7 6.6H21m-13-12 8.8 8.8"/></svg></button>
         <div class="divider"></div>
-        <button id="undo" type="button" aria-label="撤销上一笔" data-tip="撤销上一笔" disabled>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6-5 5 5 5M4 11h10a5 5 0 0 1 5 5v2"/></svg>
-        </button>
-        <button id="reset" type="button" aria-label="铺平雪地" aria-controls="reset-panel" aria-expanded="false" data-tip="铺平雪地" disabled>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19.4 9a8 8 0 1 0 .3 5.2M20 4v5h-5"/></svg>
-        </button>
+        <button data-tool="snow" aria-label="雪花" aria-controls="panel-snow" data-tip="雪花"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v20M3.3 7l17.4 10m0-10L3.3 17m6.4-13 2.3 2.3L14.3 4m-4.6 16 2.3-2.3 2.3 2.3M4 10l3.2-.8L6.4 6m11.2 12-.8-3.2L20 14m0-4-3.2-.8.8-3.2M6.4 18l.8-3.2L4 14"/></svg></button>
+        <button data-tool="magic" aria-label="魔法" aria-controls="panel-magic" data-tip="魔法"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13.7 9.5a4.7 4.7 0 0 0 3.2-3.2l.6-2 .6 2a4.7 4.7 0 0 0 3.2 3.2l2 .6-2 .6a4.7 4.7 0 0 0-3.2 3.2l-.6 2-.6-2a4.7 4.7 0 0 0-3.2-3.2l-2-.6 2-.6ZM4 20l9-9m-6 5 2 2M4 5h4M6 3v4M17 19h4m-2-2v4"/></svg></button>
+        <button data-tool="light" aria-label="光线" aria-controls="panel-light" data-tip="光线"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2m0-14-2 2M7 17l-2 2"/></svg></button>
+        <div class="divider"></div>
+        <button data-tool="works" aria-label="作品" aria-controls="panel-works" data-tip="作品"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.3" r="1.1"/><path d="m4 17 4.3-3.6 3.1 2.4 4.5-4.4 4.6 3.9"/></svg></button>
+        <button id="undo" aria-label="撤销上一步" data-tip="撤销" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6-5 5 5 5M4 11h10a5 5 0 0 1 5 5v2"/></svg></button>
+        <button data-tool="reset" id="reset" aria-label="铺平雪地" aria-controls="reset-panel" data-tip="铺平雪地" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19.4 9a8 8 0 1 0 .3 5.2M20 4v5h-5"/></svg></button>
       </nav>
     </div>
-    <p class="glass error" id="render-error" role="alert" hidden>此设备无法渲染雪地。请使用支持 WebGL 2 的浏览器重新打开。</p>
+    <p class="glass error" id="render-error" role="alert" hidden>此设备暂时无法渲染雪地。请使用支持 WebGL 2 的浏览器重新打开。</p>
   </main>
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=7"></script>
 </body>
 </html>

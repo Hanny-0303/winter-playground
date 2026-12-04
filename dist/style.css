@@ -9,7 +9,7 @@
 [hidden] { display: none !important }
 body { margin: 0; overflow: hidden; overscroll-behavior: none }
 main, #snow { width: 100%; height: 100%; position: fixed; inset: 0 }
-#snow { touch-action: none; cursor: none }
+#snow { touch-action: none }
 .glass {
   border: 1px solid rgba(255,255,255,.88);
   background: rgba(249,253,255,.78);
@@ -96,4 +96,68 @@ svg {
     font-size: 13px;
   }
   .controls:has(.panel:not([hidden])) .dock button::after { display: none }
+}
+
+#snow { cursor: url("./cursor.svg") 14 14, crosshair }
+#effects { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.camera-control { z-index: 2 }
+.preview { width: clamp(150px, 20vw, 224px); border-radius: 15px; overflow: hidden; padding: 4px }
+#camera-feed { position: relative; min-height: 68px; overflow: hidden; border-radius: 11px; background: #18334a; line-height: 0 }
+#hand-video { display: block; width: 100%; height: auto; transform: scaleX(-1) }
+#hand-bones { position: absolute; inset: 0; width: 100%; height: 100% }
+.preview-footer { display: flex; justify-content: space-between; align-items: center; min-height: 33px; padding: 1px 2px 0 8px; font-size: 12px }
+.preview-footer button { min-height: 30px; width: 34px; display: grid; place-items: center; padding: 0 }
+.preview-footer svg { width: 15px; height: 15px }
+.preview-footer button[aria-expanded="false"] svg { transform: rotate(180deg) }
+.controls { width: min(490px, calc(100vw - 16px)); z-index: 3 }
+.dock { gap: 2px; max-width: 100%; display: flex; padding: 6px; border-radius: 19px }
+.dock button { flex: 0 1 40px; width: 40px; min-height: 40px; border-radius: 11px }
+.dock button:first-child { background: transparent }
+.dock button[aria-pressed="true"], .dock button[aria-expanded="true"] { background: #c5dcebd9; color: #203f58 }
+.divider { flex: 0 0 1px; margin-inline: 3px; background: #7893a148 }
+.panel { width: min(340px, 100%); box-shadow: inset 0 1px 0 #fff9, 0 10px 33px #2d4b6825 }
+.panel p { margin: 8px 6px 5px; line-height: 1.55 }
+.panel .secondary { color: #4c6879; font-size: 13px; margin-bottom: 5px }
+.reset-panel { width: max-content }
+.panel .action { background: #d5e5ee }
+.general-status { max-width: min(360px, 100%); text-align: center }
+.stamp-options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px }
+.stamp-options button { display: grid; place-items: center; align-content: center; gap: 3px; min-height: 57px; padding: 5px 2px; font-size: 12px }
+.stamp-options button[aria-pressed="true"] { background: #d5e5ee }
+.stamp-options svg { width: 22px; height: 22px }
+.light-options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px }
+.light-options button { display: grid; place-items: center; gap: 6px; padding: 8px 2px 5px }
+.light-options button[aria-pressed="true"] { background: #d5e5ee }
+.light-options i { width: 24px; height: 24px; border-radius: 50%; border: 1px solid #5d728333; box-shadow: inset 1px 2px 5px #fff5 }
+[data-light="sun"] i { background: linear-gradient(133deg, #f4e8cb, #b2c9df) }
+[data-light="cloud"] i { background: linear-gradient(133deg, #ecedef, #a8b6c2) }
+[data-light="dusk"] i { background: linear-gradient(133deg, #ffc483, #976a89) }
+[data-light="moon"] i { background: linear-gradient(133deg, #acbedf, #32456d) }
+.sliders { display: grid; gap: 5px; padding: 3px 8px 0 }
+.sliders label { display: grid; grid-template-columns: 34px 1fr 39px; gap: 9px; align-items: center; min-height: 32px; text-align: left; font-size: 14px }
+.sliders output { text-align: right; font-variant-numeric: tabular-nums; color: #3e596b; font-size: 13px }
+input { accent-color: #48758c }
+input[type="range"] { min-width: 0; width: 100%; margin: 0 }
+.card-settings { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 8px 6px; font-size: 14px }
+.card-settings label { display: flex; align-items: center; gap: 8px }
+select {
+  min-height: 35px; border: 1px solid #809ca450; border-radius: 8px;
+  background: #f8fdffbd; color: inherit; font: inherit; padding-inline: 7px 4px;
+}
+.works .action { min-height: 38px }
+#save-image { width: 100% }
+.record-actions { display: flex; gap: 4px; align-items: center; justify-content: center; padding-top: 6px }
+.record-actions button { padding-inline: 8px; flex: auto; white-space: nowrap }
+.playback-header { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px 6px; font-size: 14px }
+.playback time, .indicator time { font-variant-numeric: tabular-nums }
+progress { width: calc(100% - 12px); height: 6px; accent-color: #48758c; vertical-align: top }
+.indicator { position: absolute; top: max(18px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); z-index: 2; display: flex; align-items: center; gap: 7px; border-radius: 999px }
+.indicator i { background: #b33c45; width: 8px; height: 8px; border-radius: 50% }
+.error { z-index: 4 }
+@media (max-width: 480px) {
+  .dock { width: min(100%, 396px); gap: 0; justify-content: space-between; padding: 4px; border-radius: 16px }
+  .dock button { width: auto; flex: 1 1 32px; min-height: 39px }
+  .dock svg { width: 19px; height: 19px }
+  .divider { margin-inline: 1px }
+  .camera-control { top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)) }
 }

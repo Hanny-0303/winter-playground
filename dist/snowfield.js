@@ -5,7 +5,9 @@ const RANGE = 0.105;
 const VIEW_HEIGHT = 2.35;
 const FORESHORTENING = 0.77;
 const SLOPE = Math.sqrt(1 - FORESHORTENING ** 2);
-const MIN_RADIUS = 0.032;
+const MAX_BALLS = 20;
+const INV_GRID = WORLD / SIZE;
+export const mix = (a, b, weight) => a + (b - a) * weight;
 
 const vertex = `#version 300 es
 void main() {
@@ -18,6 +20,13 @@ precision highp float;
 uniform vec2 resolution;
 uniform vec2 view;
 uniform sampler2D marks;
+uniform int ballCount;
+uniform vec4 balls[20];
+uniform vec2 ballStyles[20];
+uniform vec3 skyLight;
+uniform vec3 sunLight;
+uniform vec3 sunDirection;
+uniform float snowfall;
 out vec4 color;
 
 float hash(vec2 p) {
@@ -33,11 +42,12 @@ float noise(vec2 p) {
 }
 
 float drifts(vec2 p) {
-  vec2 wind = vec2(p.x + .29 * p.y, .31 * p.x - 1.14 * p.y);
-  float banks = noise(wind * vec2(1.15, 1.85) + vec2(23.3, 18.1));
-  float pillows = noise(wind * vec2(2.2, 3.15) + vec2(9.7, 3.1));
-  float pack = noise(p * 9.2 + vec2(14.1, 4.3));
-  return (banks * banks - .29) * .152 + (pillows - .5) * .033 + (pack - .5) * .007;
+  vec2 wind = vec2(p.x + .38 * p.y, .31 * p.x - 1.14 * p.y);
+  float warp = noise(wind * .91 + vec2(2.4, 4.9));
+  float banks = noise(wind * vec2(.84, 1.28) + vec2(23.3, 18.1) + warp * .44);
+  float pillows = noise(wind * vec2(1.7, 2.97) + vec2(9.7, 3.1));
+  float pack = noise(p * 8.2 + vec2(14.1, 4.3));
+  return (banks * banks - .29) * .245 + (pillows - .5) * .035 + (pack - .5) * .004;
 }
 
 float relief(vec2 p) {
@@ -47,7 +57,24 @@ float relief(vec2 p) {
 }
 
 float height(vec2 p) {
-  return drifts(p) + relief(p);
+  return drifts(p) + relief(p) * (1. - snowfall * .38);
+}
+
+vec3 powder(vec2 p, float facing, float shadow, float compact, float depth) {
+  float speck = noise(p * 238. + vec2(1.2, 7.4));
+  float powder = noise(p * 134. + vec2(8.3, 45.1));
+  float crystals = noise(p * 414. + vec2(17.7, 27.8));
+  float clump = noise(p * 48. + vec2(54., 29.));
+  float fine = clamp(resolution.y / 800., .43, 1.);
+  float grain = (speck - .5) * .055 + (powder - .5) * .037
+               + (crystals - .5) * fine * .031 + (clump - .5) * .025;
+  float glitter = smoothstep(.78, .97, crystals) * smoothstep(.69, .9, speck);
+  float direct = smoothstep(.02, .86, facing) * (1. - shadow * .88);
+  vec3 lit = mix(skyLight, sunLight, .14 + .86 * direct);
+  lit *= 1. - compact * mix(.069, .25, shadow) - depth * .10;
+  lit += grain * mix(1., .44, compact);
+  lit += glitter * (.17 + .15 * direct) * (1. - .85 * compact);
+  return lit;
 }
 
 void main() {
@@ -55,45 +82,103 @@ void main() {
   vec2 plane = vec2(screen.x, screen.y / ${FORESHORTENING});
   const float tilt = ${SLOPE / FORESHORTENING};
   vec2 p = plane;
-  for (int i = 0; i < 3; i++) p.y = plane.y - tilt * height(p);
-  float h = height(p);
+  for (int i = 0; i < 4; i++) p.y = plane.y - tilt * drifts(p);
+  float h = drifts(p);
+  float affected = abs(relief(p)) + abs(relief(p + vec2(0., .023)))
+      + abs(relief(p + vec2(0., .046))) + abs(relief(p - vec2(0., .023)));
+  if (affected > .00025) {
+    float top = h + .041;
+    float upper = top;
+    for (int sampleIndex = 1; sampleIndex <= 11; sampleIndex++) {
+      float lower = top - float(sampleIndex) * .0105;
+      vec2 q = vec2(plane.x, plane.y - tilt * lower);
+      if (height(q) >= lower) {
+        for (int division = 0; division < 5; division++) {
+          float midpoint = (lower + upper) * .5;
+          vec2 testAt = vec2(plane.x, plane.y - tilt * midpoint);
+          if (height(testAt) >= midpoint) lower = midpoint;
+          else upper = midpoint;
+        }
+        h = (lower + upper) * .5;
+        p.y = plane.y - tilt * h;
+        break;
+      }
+      upper = lower;
+    }
+  }
   float dent = relief(p);
-  float dy = max(.0029, .62 * view.y / resolution.y);
-  float dx = height(p + vec2(dy, 0)) - height(p - vec2(dy, 0));
-  float dz = height(p + vec2(0, dy)) - height(p - vec2(0, dy));
-  float compact = smoothstep(.003, .028, -dent);
-  float crystals = noise(p * 145. + vec2(1.2, 7.4));
-  float dust = noise(p * 290. + vec2(17.7, 27.8));
-  float grains = noise(p * 57. + vec2(8.3, 45.1));
-  float clumps = noise(p * 23. + vec2(54., 29.));
+  float eps = max(.0052, .87 * view.y / resolution.y);
+  float dx = height(p + vec2(eps, 0)) - height(p - vec2(eps, 0));
+  float dz = height(p + vec2(0, eps)) - height(p - vec2(0, eps));
+  float compact = smoothstep(.004, .037, -dent);
   vec2 grainNormal = vec2(
-    noise((p + vec2(dy, 0)) * 117.) - noise((p - vec2(dy, 0)) * 117.),
-    noise((p + vec2(0, dy)) * 117.) - noise((p - vec2(0, dy)) * 117.)
+    noise((p + vec2(eps, 0)) * 137.) - noise((p - vec2(eps, 0)) * 137.),
+    noise((p + vec2(0, eps)) * 137.) - noise((p - vec2(0, eps)) * 137.)
   );
-  vec2 gradient = vec2(dx, dz) / (2. * dy) + grainNormal * mix(.22, .09, compact);
+  vec2 gradient = vec2(dx, dz) / (2. * eps) + grainNormal * mix(.115, .048, compact);
   vec3 normal = normalize(vec3(-gradient.x, -gradient.y, 1.));
-  vec3 light = normalize(vec3(-.66, .61, .61));
+  vec3 light = sunDirection;
   float facing = max(dot(normal, light), 0.);
   vec2 lightPath = normalize(light.xy);
   float shadow = 0.;
-  for (int i = 0; i < 5; i++) {
-    float t = .007 + .0088 * float(i);
-    float blocker = height(p + lightPath * t) - h - t * .66;
-    shadow = max(shadow, smoothstep(-.006, .008, blocker));
+  for (int i = 0; i < 7; i++) {
+    float k = float(i);
+    float t = .006 + .0065 * k + .0025 * k * k;
+    float blocker = height(p + lightPath * t) - h - t * light.z / length(light.xy);
+    shadow = max(shadow, smoothstep(-.004 - t * .06, .008 + t * .035, blocker));
   }
-  float fill = smoothstep(.0, .043, -dent);
-  vec3 cold = vec3(.54, .65, .75);
-  vec3 blue = vec3(.75, .83, .903);
-  vec3 white = vec3(.994, .983, .958);
-  vec3 snow = mix(blue, white, .24 + .73 * smoothstep(.16, .95, facing) * (1. - .66 * shadow));
-  snow = mix(snow, cold, fill * (.31 + .20 * shadow));
-  snow -= vec3(.063, .052, .041) * shadow;
-  float crystalScale = clamp(resolution.y / 720., .53, 1.);
-  float grainShade = (grains - .51) * .092 + (crystals - .51) * .102
-                   + (dust - .5) * .083 * crystalScale + (clumps - .52) * .056;
-  snow += grainShade * mix(1., .48, compact);
-  float glint = smoothstep(.84, .95, crystals) * smoothstep(.37, .73, dust);
-  snow += vec3(1., 1.03, 1.1) * (glint * (.21 + .16 * facing) * (1. - compact * .8));
+
+  const vec3 ray = vec3(0., -${SLOPE}, ${FORESHORTENING});
+  vec3 origin = vec3(plane, 0.);
+  vec3 surface = vec3(p, h);
+  int nearest = -1;
+  float nearestDepth = h / ${FORESHORTENING};
+  for (int i = 0; i < 20; i++) {
+    if (i >= ballCount) break;
+    vec4 ball = balls[i];
+    vec3 toBall = ball.xyz - origin;
+    float z = dot(toBall, ray);
+    float radius = ball.w;
+    float roughness = ballStyles[i].x;
+    float r = radius * (1. + roughness * (noise(screen * 26. + ballStyles[i].y) - .52));
+    float d2 = dot(toBall, toBall) - z * z;
+    float edge = r * r - d2;
+    if (edge > 0.) {
+      float at = z + sqrt(edge);
+      if (at > nearestDepth) {
+        nearestDepth = at;
+        nearest = i;
+      }
+    }
+    vec3 toShade = ball.xyz - surface;
+    float along = dot(toShade, light);
+    if (along > .0) {
+      float separation = length(toShade - light * along);
+      float falloff = 1. + max(.0, along / radius - .7) * .7;
+      float penumbra = .13 * radius + along * .08;
+      float occlusion = 1. - smoothstep(radius - penumbra, radius + penumbra, separation);
+      shadow = max(shadow, occlusion / falloff);
+    }
+    float contact = length(p - ball.xy) / radius;
+    shadow = max(shadow, .51 * (1. - smoothstep(.28, 1.07, contact)));
+  }
+  vec3 snow = powder(p, facing, shadow, compact, smoothstep(.011, .057, -dent));
+  if (nearest >= 0) {
+    vec4 ball = balls[nearest];
+    vec3 sphere = origin + ray * nearestDepth;
+    vec3 n = normalize(sphere - ball.xyz);
+    float roll = ballStyles[nearest].y;
+    float crystalX = sphere.x + roll;
+    vec2 skin = vec2(crystalX + sphere.z * .71, sphere.y - sphere.z * .60);
+    float rough = ballStyles[nearest].x;
+    vec3 roughNormal = normalize(n + (vec3(noise(skin * 46.), noise(skin.yx * 57.), noise(skin * 78.)) - .5)
+                               * (.25 + rough * 1.16));
+    float snowCap = smoothstep(.45, 1., n.z) * snowfall;
+    snow = powder(skin, max(0., dot(roughNormal, light)), .28 * (1. - smoothstep(-.73, .35, n.z)),
+                  .18 - snowCap * .15, .0);
+    float packing = noise(skin * 89.) + noise(skin.yx * 168.) * .54 - .77;
+    snow += packing * (.087 + rough * .09) + snowCap * .06;
+  }
   color = vec4(snow, 1.);
 }`;
 
@@ -118,15 +203,16 @@ function makeProgram(gl) {
 
 export class SnowField {
   pixels = new Uint8Array(SIZE * SIZE).fill(EMPTY);
-  history = [];
-  stroke = null;
+  balls = [];
+  illumination = null;
+  snowfall = 0;
   changed = null;
   frame = 0;
 
   constructor(canvas) {
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', {
-      alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance'
+      alpha: false, antialias: false, preserveDrawingBuffer: true, depth: false, stencil: false, powerPreference: 'high-performance'
     });
     if (!gl) throw new Error('WebGL 2 is unavailable');
     this.gl = gl;
@@ -135,6 +221,15 @@ export class SnowField {
     gl.bindVertexArray(gl.createVertexArray());
     this.resolution = gl.getUniformLocation(program, 'resolution');
     this.view = gl.getUniformLocation(program, 'view');
+    this.ballPositions = gl.getUniformLocation(program, 'balls[0]');
+    this.ballStyles = gl.getUniformLocation(program, 'ballStyles[0]');
+    this.ballCount = gl.getUniformLocation(program, 'ballCount');
+    this.sky = gl.getUniformLocation(program, 'skyLight');
+    this.sun = gl.getUniformLocation(program, 'sunLight');
+    this.sunDirection = gl.getUniformLocation(program, 'sunDirection');
+    this.accumulation = gl.getUniformLocation(program, 'snowfall');
+    this.positions = new Float32Array(MAX_BALLS * 4);
+    this.styles = new Float32Array(MAX_BALLS * 2);
     this.texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -145,9 +240,6 @@ export class SnowField {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, SIZE, SIZE, 0, gl.RED, gl.UNSIGNED_BYTE, this.pixels);
     this.redraw();
   }
-
-  get canUndo() { return this.history.length > 0 || (this.stroke?.original.size ?? 0) > 0; }
-  get canReset() { return this.canUndo; }
 
   redraw() {
     if (this.frame) return;
@@ -174,6 +266,22 @@ export class SnowField {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform2f(this.resolution, canvas.width, canvas.height);
     gl.uniform2f(this.view, width, height);
+    const balls = this.balls.slice(0, MAX_BALLS);
+    for (let i = 0; i < balls.length; i++) {
+      const { x, y, r, rough, roll } = balls[i];
+      this.positions.set([x, y, this.heightAt(x, y) + r * .88, r], i * 4);
+      this.styles.set([rough, roll], i * 2);
+    }
+    gl.uniform1i(this.ballCount, balls.length);
+    if (balls.length) {
+      gl.uniform4fv(this.ballPositions, this.positions);
+      gl.uniform2fv(this.ballStyles, this.styles);
+    }
+    const light = this.illumination ?? LIGHTS.sun;
+    gl.uniform3fv(this.sky, light.sky);
+    gl.uniform3fv(this.sun, light.sun);
+    gl.uniform3fv(this.sunDirection, light.direction);
+    gl.uniform1f(this.accumulation, this.snowfall);
     if (this.changed) {
       const { left, right, bottom, top } = this.changed;
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, SIZE);
@@ -194,8 +302,8 @@ export class SnowField {
     const worldX = (x - .5) * width;
     const flatY = (.5 - y) * height / FORESHORTENING;
     let worldY = flatY;
-    for (let i = 0; i < 3; i++) {
-      worldY = flatY - SLOPE / FORESHORTENING * (drifts(worldX, worldY) + this.readHeight(worldX, worldY));
+    for (let i = 0; i < 4; i++) {
+      worldY = flatY - SLOPE / FORESHORTENING * this.heightAt(worldX, worldY);
     }
     return { x: worldX, y: worldY };
   }
@@ -212,66 +320,82 @@ export class SnowField {
     return (mix(bottom, top, ty - row) - EMPTY) * RANGE / 127;
   }
 
-  begin(point, time) {
-    this.end();
-    this.stroke = { original: new Map(), point, time, radius: .049 };
-    this.imprint(point, this.stroke.radius);
+  heightAt(x, y) {
+    return drifts(x, y) + this.readHeight(x, y) * (1 - this.snowfall * .38);
   }
 
-  extend(point, time) {
-    if (!this.stroke) return;
-    const stroke = this.stroke;
-    const distance = Math.hypot(point.x - stroke.point.x, point.y - stroke.point.y);
-    if (distance < .0025) return;
-    const speed = distance / Math.max(.012, (time - stroke.time) / 1000);
-    const radius = mix(stroke.radius, .055 - Math.min(1, speed / 4) * (.055 - MIN_RADIUS), .28);
-    const steps = Math.ceil(distance / .012);
-    for (let i = 1; i <= steps; i++) {
-      const progress = i / steps;
-      this.imprint({
-        x: mix(stroke.point.x, point.x, progress),
-        y: mix(stroke.point.y, point.y, progress)
-      }, mix(stroke.radius, radius, progress));
-    }
-    Object.assign(stroke, { point, time, radius });
+  project(x, y, elevation = 0) {
+    const { width, height } = this.dimensions();
+    return {
+      x: x / width + .5,
+      y: .5 - (y * FORESHORTENING + (this.heightAt(x, y) + elevation) * SLOPE) / height
+    };
   }
 
-  end() {
-    if (!this.stroke) return;
-    if (this.stroke.original.size) this.history.push(this.stroke.original);
-    this.stroke = null;
+  hitBall(x, y) {
+    const screen = this.project(x, y);
+    const { width, height } = this.dimensions();
+    return this.balls.slice().reverse().find(ball => {
+      const center = this.project(ball.x, ball.y, ball.r * .88);
+      return Math.hypot((screen.x - center.x) * width, (screen.y - center.y) * height) <= ball.r * 1.18;
+    });
   }
 
-  imprint(point, radius) {
-    const x = (point.x / WORLD + .5) * SIZE - .5;
-    const y = (point.y / WORLD + .5) * SIZE - .5;
-    const r = radius * SIZE / WORLD;
-    const extent = r * 1.45;
-    const left = Math.max(0, Math.floor(x - extent));
-    const right = Math.min(SIZE - 1, Math.ceil(x + extent));
-    const bottom = Math.max(0, Math.floor(y - extent));
-    const top = Math.min(SIZE - 1, Math.ceil(y + extent));
+  imprint({ x, y, r, fromX = x, fromY = y, fromR = r, type, depth = 1, mask, tangentX = 1, tangentY = 0 }) {
+    const cx = (x / WORLD + .5) * SIZE - .5;
+    const cy = (y / WORLD + .5) * SIZE - .5;
+    const sx = (fromX / WORLD + .5) * SIZE - .5;
+    const sy = (fromY / WORLD + .5) * SIZE - .5;
+    const dx = cx - sx, dy = cy - sy;
+    const lengthSquared = dx * dx + dy * dy;
+    const extent = Math.max(r, fromR) / INV_GRID * (mask ? 1.65 : 1.55);
+    const left = Math.max(0, Math.floor(Math.min(cx, sx) - extent));
+    const right = Math.min(SIZE - 1, Math.ceil(Math.max(cx, sx) + extent));
+    const bottom = Math.max(0, Math.floor(Math.min(cy, sy) - extent));
+    const top = Math.min(SIZE - 1, Math.ceil(Math.max(cy, sy) + extent));
     if (left > right || bottom > top) return;
+
     for (let row = bottom; row <= top; row++) {
       for (let column = left; column <= right; column++) {
         const index = row * SIZE + column;
-        const grain = ((Math.imul(column, 171313) ^ Math.imul(row, 1376312589)) >>> 3) % 71 / 70;
-        const d = Math.hypot(column - x, row - y) / r + (grain - .5) * .12;
+        const t = lengthSquared ? Math.max(0, Math.min(1, ((column - sx) * dx + (row - sy) * dy) / lengthSquared)) : 1;
+        const radius = mix(fromR, r, t) / INV_GRID;
+        const u = (column - sx - dx * t) / radius, v = (row - sy - dy * t) / radius;
+        if (Math.abs(u) > 1.55 || Math.abs(v) > 1.55) continue;
+        const grain = hash(column * 17.313, row * 11.239);
+        const clump = noise(column * .31, row * .29);
+        const d = (mask ? mask(u, v) : Math.hypot(u, v)) + (clump - .50) * .15 + (grain - .50) * .065;
         const current = this.pixels[index];
         let next = current;
-        if (d < .91) {
-          const indentation = Math.pow(Math.max(0, 1 - (d / .91) ** 2), .95);
-          next = Math.min(current, EMPTY - Math.round(indentation * (31 + 5 * grain)));
-        } else if (d < 1.36 && current >= EMPTY) {
-          const rim = Math.max(0, 1 - Math.abs(d - 1.11) / .25);
-          next = Math.max(current, EMPTY + Math.round(rim ** 1.4 * (8 + 12 * grain)));
+        if (type === 'sweep') {
+          const across = u * tangentY - v * tangentX;
+          const along = u * tangentX + v * tangentY;
+          const oval = Math.hypot(across, along * 1.37);
+          const strength = 1 - smoothstep(.2, .98, oval);
+          if (strength > 0) next = Math.round(mix(current, EMPTY, strength * .98));
+
+        } else if (d < 1) {
+          const roof = Math.max(0, 1 - d * d);
+          const depression = mask ? smoothstep(0, .68, roof) : Math.pow(roof, .79);
+          next = Math.min(current, EMPTY - Math.round(depression * depth * (36 + 4 * grain + 7 * clump)));
+        } else if (d < 1.46 && current >= EMPTY && depth > .32) {
+          const rim = smoothstep(.93, 1.16, d) * (1 - smoothstep(1.16, 1.45, d));
+          next = Math.max(current, EMPTY + Math.round(rim * depth * (3 + clump * 12 + grain * 7)));
         }
-        if (next === current) continue;
-        if (!this.stroke.original.has(index)) this.stroke.original.set(index, current);
         this.pixels[index] = next;
       }
     }
     this.invalidate(left, right, bottom, top);
+  }
+
+  replaceTerrain(pixels) {
+    this.pixels = pixels;
+    this.invalidate(0, SIZE - 1, 0, SIZE - 1);
+  }
+
+  clear() {
+    this.pixels.fill(EMPTY);
+    this.replaceTerrain(this.pixels);
   }
 
   invalidate(left, right, bottom, top) {
@@ -283,39 +407,34 @@ export class SnowField {
     this.redraw();
   }
 
-  undo() {
-    this.end();
-    const original = this.history.pop();
-    if (!original) return;
-    let left = SIZE, right = 0, bottom = SIZE, top = 0;
-    for (const [index, value] of original) {
-      this.pixels[index] = value;
-      const column = index % SIZE, row = Math.floor(index / SIZE);
-      left = Math.min(left, column);
-      right = Math.max(right, column);
-      bottom = Math.min(bottom, row);
-      top = Math.max(top, row);
-    }
-    this.invalidate(left, right, bottom, top);
-  }
-
-  reset() {
-    this.stroke = null;
-    this.history.length = 0;
-    this.pixels.fill(EMPTY);
-    this.invalidate(0, SIZE - 1, 0, SIZE - 1);
-  }
-
   restore() {
-    const saved = { pixels: this.pixels, history: this.history };
     const state = new SnowField(this.canvas);
-    Object.assign(state, saved);
+    state.pixels = this.pixels;
+    state.balls = this.balls;
+    state.illumination = this.illumination;
+    state.snowfall = this.snowfall;
     state.invalidate(0, SIZE - 1, 0, SIZE - 1);
     return state;
   }
 }
 
-const mix = (a, b, weight) => a + (b - a) * weight;
+const normalized = (x, y, z) => {
+  const length = Math.hypot(x, y, z);
+  return [x / length, y / length, z / length];
+};
+
+export const LIGHTS = {
+  sun: { sky: [.51, .655, .824], sun: [.992, .982, .949], direction: normalized(-.66, .59, .57) },
+  cloud: { sky: [.69, .735, .79], sun: [.947, .953, .975], direction: normalized(-.32, .42, .86) },
+  dusk: { sky: [.545, .493, .662], sun: [1.0, .863, .72], direction: normalized(-.84, .42, .36) },
+  moon: { sky: [.215, .282, .438], sun: [.618, .728, .902], direction: normalized(.62, .52, .53) }
+};
+
+const smoothstep = (from, to, x) => {
+  const a = Math.max(0, Math.min(1, (x - from) / (to - from)));
+  return a * a * (3 - 2 * a);
+};
+
 const fract = (value) => value - Math.floor(value);
 
 function hash(x, y) {
@@ -335,9 +454,10 @@ function noise(x, y) {
 }
 
 function drifts(x, y) {
-  const a = x + .29 * y, b = .31 * x - 1.14 * y;
-  const banks = noise(a * 1.15 + 23.3, b * 1.85 + 18.1);
-  const pillows = noise(a * 2.2 + 9.7, b * 3.15 + 3.1);
-  const pack = noise(x * 9.2 + 14.1, y * 9.2 + 4.3);
-  return (banks * banks - .29) * .152 + (pillows - .5) * .033 + (pack - .5) * .007;
+  const a = x + .38 * y, b = .31 * x - 1.14 * y;
+  const warp = noise(a * .91 + 2.4, b * .91 + 4.9) * .44;
+  const banks = noise(a * .84 + 23.3 + warp, b * 1.28 + 18.1 + warp);
+  const pillows = noise(a * 1.7 + 9.7, b * 2.97 + 3.1);
+  const pack = noise(x * 8.2 + 14.1, y * 8.2 + 4.3);
+  return (banks * banks - .29) * .245 + (pillows - .5) * .035 + (pack - .5) * .004;
 }
