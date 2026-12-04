@@ -5,7 +5,12 @@ const RELEASE_HOLD = 76;
 const MAX_GAP = 175;
 
 const clamp = (value) => Math.max(0, Math.min(1, value));
-export const mapIndex = (point) => ({ x: clamp((.94 - point.x) / .88), y: clamp((point.y - .08) / .84) });
+export const DEFAULT_HAND_RANGE = .88;
+export const handRange = (area = DEFAULT_HAND_RANGE) => ({ width: area, height: Math.max(.45, area - .04) });
+export function mapIndex(point, area) {
+  const { width, height } = handRange(area);
+  return { x: clamp(.5 + (.5 - point.x) / width), y: clamp(.5 + (point.y - .5) / height) };
+}
 const distance = (a, b, aspect) => Math.hypot((a.x - b.x) * aspect, a.y - b.y);
 
 export class PinchGesture {
@@ -29,7 +34,7 @@ export class PinchGesture {
     this.hoverUntil = 0;
   }
 
-  accept(hand, time, aspect) {
+  accept(hand, time, aspect, area) {
     if (time - this.lastTime > MAX_GAP) this.clear();
     const wrist = hand?.[0], thumb = hand?.[4], index = hand?.[8];
     if (!wrist || !thumb || !index) return;
@@ -37,7 +42,7 @@ export class PinchGesture {
     if (!Number.isFinite(palm) || palm < .028 || !Number.isFinite(index.x) || !Number.isFinite(index.y)) return;
 
     const ratio = distance(thumb, index, aspect) / palm;
-    const point = mapIndex(index);
+    const point = mapIndex(index, area);
     const elapsed = time - this.lastTime;
     const opening = this.previousRatio !== null && ratio - this.previousRatio >= .065;
     this.previousRatio = ratio;

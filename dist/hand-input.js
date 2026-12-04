@@ -1,4 +1,4 @@
-import { PinchGesture, mapIndex } from './gestures.js?v=16';
+import { PinchGesture, mapIndex } from './gestures.js?v=18';
 
 const CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
@@ -6,9 +6,7 @@ const CONNECTIONS = [
   [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]
 ];
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 const average = (a, b) => ({ x: (a.x + b.x) * .5, y: (a.y + b.y) * .5 });
-const map = (p) => ({ x: clamp((.955 - p.x) / .91), y: clamp((p.y - .045) / .91) });
 
 export class HandPreview {
   constructor(video, canvas) {
@@ -112,12 +110,12 @@ export class HandInput {
     return next;
   }
 
-  accept(result, time, aspect, mode) {
+  accept(result, time, aspect, mode, area) {
     const hands = result.landmarks;
     const tracks = this.match(hands, (result.handedness ?? []).map(entry => entry[0]?.categoryName), time);
     const meas = hands.map((hand, i) => {
       const rawPalm = average(hand[0], hand[9]);
-      const current = map(rawPalm);
+      const current = mapIndex(rawPalm, area);
       const track = tracks[i];
       const previous = track.palm;
       const step = previous ? distance(previous, current) : 0;
@@ -173,10 +171,10 @@ export class HandInput {
         || (mode === 'stamp' && track === primary)
         || (mode === 'ball' && !hasPair && !this.gather && track === primary)
         || mode === 'magic');
-      if (usablePinch) track.pinch.accept(hands[i], time, aspect);
+      if (usablePinch) track.pinch.accept(hands[i], time, aspect, area);
       else track.pinch.clear();
 
-      const tip = track.pinch.smoothed ?? mapIndex(hands[i][8]);
+      const tip = track.pinch.smoothed ?? mapIndex(hands[i][8], area);
       const point = sweeping || snow ? hand.point : tip;
       track.lastCursor = { ...point, id: track.id, primary: track === primary,
         state: sweeping ? 'sweep' : snow ? 'weather' : this.gather?.forming ? 'weather'
@@ -184,7 +182,9 @@ export class HandInput {
       cursors.push(track.lastCursor);
     }
     for (const track of this.tracks) {
-      if (!tracks.includes(track) && track.lastCursor && cursors.length < 2) cursors.push(track.lastCursor);
+      if (!tracks.includes(track) && track.lastCursor && cursors.length < 2) {
+        cursors.push({ ...track.lastCursor, state: 'lost', swept: track.lastCursor.state === 'sweep' });
+      }
     }
     return cursors;
   }
