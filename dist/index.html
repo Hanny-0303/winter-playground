@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="在厚厚的雪地上，用指尖写下你的冬日笔迹。">
+  <meta name="theme-color" content="#dfe8ed">
+  <title>雪地互动世界</title>
+  <link rel="icon" href="./snow.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main>
+    <canvas id="snow" aria-label="雪地画布"></canvas>
+    <div class="camera-control">
+      <button id="camera" class="glass camera-button" type="button" aria-pressed="false">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 4.4-2.5a.4.4 0 0 1 .6.35v8.3a.4.4 0 0 1-.6.35L16 14"/></svg>
+        <span>开启手势</span>
+      </button>
+      <p id="camera-status" class="glass status" role="status" hidden></p>
+    </div>
+    <div class="controls">
+      <section class="glass panel" id="guide" aria-label="书写方式" hidden>
+        <div class="choices" role="group" aria-label="选择书写方式">
+          <button id="pointer" type="button" aria-pressed="true">鼠标 / 触控</button>
+          <button id="hand" type="button" aria-pressed="false">单手手势</button>
+        </div>
+        <p id="instruction">按住并拖动，在雪上写字。</p>
+      </section>
+      <section class="glass panel reset-panel" id="reset-panel" aria-label="清空雪地" hidden>
+        <p>重新铺平这片雪地？</p>
+        <button id="confirm-reset" type="button">铺平雪地</button>
+      </section>
+      <nav class="glass dock" aria-label="雪地工具">
+        <button id="write" type="button" aria-label="书写方式" aria-expanded="false" aria-controls="guide" data-tip="书写方式">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m13.5 6.5 4 4m-12 8 1-4.2L16 4.7a2.8 2.8 0 0 1 4 4L10.4 18zM4 21h15"/></svg>
+        </button>
+        <div class="divider"></div>
+        <button id="undo" type="button" aria-label="撤销上一笔" data-tip="撤销上一笔" disabled>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6-5 5 5 5M4 11h10a5 5 0 0 1 5 5v2"/></svg>
+        </button>
+        <button id="reset" type="button" aria-label="铺平雪地" aria-controls="reset-panel" aria-expanded="false" data-tip="铺平雪地" disabled>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19.4 9a8 8 0 1 0 .3 5.2M20 4v5h-5"/></svg>
+        </button>
+      </nav>
+    </div>
+    <p class="glass error" id="render-error" role="alert" hidden>此设备无法渲染雪地。请使用支持 WebGL 2 的浏览器重新打开。</p>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

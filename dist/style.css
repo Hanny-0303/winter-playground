@@ -1,0 +1,99 @@
+:root {
+  color-scheme: light;
+  font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: #1e3848;
+  background: #dbe7ee;
+  -webkit-font-smoothing: antialiased;
+}
+*, *::before, *::after { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; overflow: hidden; overscroll-behavior: none }
+main, #snow { width: 100%; height: 100%; position: fixed; inset: 0 }
+#snow { touch-action: none; cursor: none }
+.glass {
+  border: 1px solid rgba(255,255,255,.88);
+  background: rgba(249,253,255,.78);
+  box-shadow: inset 0 1px 0 #fff9, 0 9px 28px #304f6527, 0 1px 4px #324e6512;
+  -webkit-backdrop-filter: blur(20px) saturate(1.15);
+  backdrop-filter: blur(20px) saturate(1.15);
+}
+button {
+  appearance: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+button:hover:not(:disabled) { background-color: #9abacb37 }
+button:active:not(:disabled) { transform: translateY(1px) }
+button:focus-visible { outline: 2px solid #345e73; outline-offset: 2px }
+button:disabled { opacity: .34; cursor: default }
+svg {
+  display: block;
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.camera-control {
+  position: absolute;
+  top: max(18px, env(safe-area-inset-top));
+  right: max(18px, env(safe-area-inset-right));
+  display: grid;
+  justify-items: end;
+  max-width: calc(100vw - 36px);
+  gap: 8px;
+}
+.camera-button { display: flex; align-items: center; gap: 8px; border-radius: 999px; padding-inline: 14px }
+.camera-button:hover:not(:disabled), .camera-button[aria-pressed="true"] { background-color: #f5fbff }
+.camera-button[aria-pressed="true"] svg { color: #36755e }
+.camera-button svg { width: 18px; height: 18px }
+.status, .error { margin: 0; border-radius: 14px; padding: 10px 13px; font-size: 14px; line-height: 1.55 }
+.controls {
+  position: absolute;
+  bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  width: min(310px, calc(100vw - 28px));
+  pointer-events: none;
+}
+.controls > * { pointer-events: auto }
+.dock { border-radius: 18px; padding: 5px; display: flex; gap: 3px; align-items: center }
+.dock button { position: relative; width: 45px; padding: 0; display: grid; place-items: center }
+.dock button:first-child { background: #d6e6eea8 }
+.dock button[aria-expanded="true"] { background: #adcbdc8a }
+.divider { width: 1px; height: 21px; background: #48657829; margin-inline: 3px }
+.panel { border-radius: 16px; padding: 8px; width: 100%; text-align: center }
+.panel p { font-size: 14px; line-height: 1.5; margin: 8px; color: #345364 }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 4px }
+.choices button[aria-pressed="true"], #confirm-reset { background: #d5e5ee }
+.reset-panel { width: max-content; max-width: 100%; padding-inline: 14px }
+.error { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: min(340px, calc(100vw - 28px)); text-align: center }
+@media (hover: hover) {
+  .dock button[data-tip]:not(:disabled):not([aria-expanded="true"]):is(:hover,:focus-visible)::after {
+    content: attr(data-tip);
+    position: absolute;
+    pointer-events: none;
+    white-space: nowrap;
+    bottom: calc(100% + 12px);
+    padding: 5px 8px;
+    background: #294352;
+    color: #fff;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+  .controls:has(.panel:not([hidden])) .dock button::after { display: none }
+}
