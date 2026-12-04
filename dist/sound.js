@@ -5,7 +5,7 @@ const CHORDS = [
   [50, 57, 65, 69, 72, 74], [43, 55, 62, 71, 67, 64]
 ];
 const ACTIONS = {
-  draw: { hz: 2500, width: 840, gain: .16, hold: 92 },
+  draw: { hz: 2500, width: 840, gain: .16, hold: 52 },
   sweep: { hz: 870, width: 650, gain: .26, hold: 152 },
   roll: { hz: 520, width: 540, gain: .15, hold: 134 },
   spark: { hz: 3600, width: 1100, gain: .16, hold: 174 }
@@ -18,6 +18,7 @@ export class SnowSound {
   beat = 0;
   voices = new Map();
   nextPress = 0;
+  drawing = new Map();
 
   enable() {
     if (!this.context) {
@@ -190,14 +191,25 @@ export class SnowSound {
     clearTimeout(voice.release);
     clearTimeout(voice.idle);
     this.voices.delete(kind);
+    if (kind === 'draw') this.drawing.clear();
     const now = this.context.currentTime;
     voice.gain.gain.setTargetAtTime(0, now, .052);
     voice.source.stop(now + .28);
   }
 
-  play(kind, strength) {
+  play(kind, strength, sourceId = kind) {
     const ctx = this.context;
     if (!this.effects || ctx?.state !== 'running' || document.hidden) return;
+    if (kind === 'draw') {
+      if (strength <= 0) {
+        this.drawing.delete(sourceId);
+        const otherMoving = [...this.drawing.values()].some(time => ctx.currentTime - time < .055);
+        const voice = this.voices.get(kind);
+        if (voice && !otherMoving) voice.gain.gain.setTargetAtTime(0, ctx.currentTime, .012);
+        return;
+      }
+      this.drawing.set(sourceId, ctx.currentTime);
+    }
     if (kind === 'press') {
       if (strength > .55) this.press(strength);
       return;
@@ -208,12 +220,12 @@ export class SnowSound {
     const voice = this.voices.get(kind) ?? this.voice(kind);
     const now = ctx.currentTime;
     const level = config.gain * (.15 + strength * .85) * (kind !== 'spark' && this.brush ? 1.48 : 1);
-    voice.gain.gain.setTargetAtTime(level, now, kind === 'sweep' ? .085 : .059);
+    voice.gain.gain.setTargetAtTime(level, now, kind === 'draw' ? .024 : kind === 'sweep' ? .085 : .059);
     voice.filter.frequency.setTargetAtTime(config.hz + config.width * strength, now, .089);
     clearTimeout(voice.release);
     clearTimeout(voice.idle);
     voice.release = setTimeout(() => {
-      voice.gain.gain.setTargetAtTime(0, ctx.currentTime, kind === 'spark' ? .085 : .126);
+      voice.gain.gain.setTargetAtTime(0, ctx.currentTime, kind === 'draw' ? .016 : kind === 'spark' ? .085 : .126);
     }, config.hold);
     voice.idle = setTimeout(() => this.stopVoice(kind), config.hold + 1500);
   }

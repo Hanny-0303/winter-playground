@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#dfe8ed">
   <title>雪地互动世界</title>
   <link rel="icon" href="./snow.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=14">
+  <link rel="stylesheet" href="./style.css?v=16">
 </head>
 <body>
   <main>
@@ -62,6 +62,9 @@
         <p class="secondary" id="ball-count" aria-live="polite">雪地上有 0 个雪球</p>
       </section>
       <section class="glass panel" data-panel="erase" id="panel-erase" aria-label="扫雪" hidden>
+        <div class="sliders">
+          <label for="sweep-width">范围 <input id="sweep-width" type="range" min="45" max="225" value="100"><output for="sweep-width">100%</output></label>
+        </div>
         <p data-hint="erase"></p>
       </section>
       <section class="glass panel" data-panel="snow" id="panel-snow" aria-label="雪花设置" hidden>
@@ -144,6 +147,6 @@
     </div>
     <p class="glass error" id="render-error" role="alert" hidden>此设备暂时无法渲染雪地。请使用支持 WebGL 2 的浏览器重新打开。</p>
   </main>
-  <script type="module" src="./app.js?v=14"></script>
+  <script type="module" src="./app.js?v=16"></script>
 </body>
 </html>

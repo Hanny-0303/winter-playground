@@ -1,4 +1,4 @@
-import { STAMPS, STAMP_RADIUS } from './stamps.js?v=14';
+import { STAMPS, STAMP_RADIUS } from './stamps.js?v=16';
 
 const SIZE = 96;
 
@@ -12,18 +12,23 @@ export class Aim {
     for (const cursor of this.elements) cursor.hidden = true;
   }
 
-  hands(cursors, width, drawing) {
+  hands(cursors, width, drawing, sweepFootprint) {
     for (const [index, element] of this.elements.entries()) {
       const cursor = cursors[index];
       element.hidden = !cursor;
       if (!cursor) continue;
       element.dataset.state = cursor.state;
-      const diameter = cursor.state === 'sweep' ? 46 : drawing ? 14 + width * 6 : 20;
-      const inset = diameter * .5 + 3 + 'px';
-      const coordinate = value => 'clamp(' + inset + ', ' + value * 100 + '%, calc(100% - ' + inset + '))';
-      element.style.left = coordinate(cursor.x);
-      element.style.top = coordinate(cursor.y);
-      element.style.setProperty('--aim-size', diameter + 'px');
+      const diameter = drawing ? 14 + width * 6 : 20;
+      const footprint = cursor.state === 'sweep' ? sweepFootprint : { width: diameter, height: diameter };
+      const coordinate = (value, size) => {
+        const inset = Math.min(30, size * .5 + 3) + 'px';
+        return 'clamp(' + inset + ', ' + value * 100 + '%, calc(100% - ' + inset + '))';
+      };
+      element.style.left = coordinate(cursor.x, footprint.width);
+      element.style.top = coordinate(cursor.y, footprint.height);
+      element.style.setProperty('--aim-width', footprint.width + 'px');
+      element.style.setProperty('--aim-height', footprint.height + 'px');
+
     }
   }
 

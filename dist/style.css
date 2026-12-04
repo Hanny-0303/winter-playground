@@ -164,7 +164,7 @@ progress { width: calc(100% - 12px); height: 6px; accent-color: #48758c; vertica
 
 #hand-cursors { position: fixed; inset: 0; pointer-events: none; z-index: 1 }
 #hand-cursors i {
-  width: var(--aim-size, 20px); height: var(--aim-size, 20px);
+  width: var(--aim-width, 20px); height: var(--aim-height, 20px);
   position: absolute; transform: translate(-50%, -50%); border-radius: 50%;
   border: 1.5px solid #275875; box-shadow: 0 0 0 1.5px #f6fdffe0, inset 0 0 0 1px #f6fdffad;
 }
@@ -198,3 +198,5 @@ progress { width: calc(100% - 12px); height: 6px; accent-color: #48758c; vertica
 #card-sample canvas:active { cursor: grabbing }
 #card-sample canvas:focus-visible { outline: 2px solid #345e73; outline-offset: 3px }
 #card-sample span { font-size: 13px; color: #4c6879 }
+
+#snow[data-tool="erase"] { cursor: crosshair }
