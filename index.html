@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#dfe8ed">
   <title>雪地互动世界</title>
   <link rel="icon" href="./snow.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=10">
+  <link rel="stylesheet" href="./style.css?v=14">
 </head>
 <body>
   <main>
@@ -38,7 +38,7 @@
       <button id="effects-toggle" class="glass" type="button" aria-pressed="true" aria-label="雪地音效" title="雪地音效">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9h4l4-4v14l-4-4H4zM16 9a4 4 0 0 1 0 6m2.5-8a7 7 0 0 1 0 10"/></svg>
       </button>
-      <button id="music-toggle" class="glass" type="button" aria-pressed="false" aria-label="背景音乐" title="背景音乐">
+      <button id="music-toggle" class="glass" type="button" aria-pressed="true" aria-label="背景音乐" title="背景音乐">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 17V6l11-2v11M9 9l11-2"/><ellipse cx="6.5" cy="17.6" rx="2.5" ry="1.9"/><ellipse cx="17.5" cy="15.7" rx="2.5" ry="1.9"/></svg>
       </button>
     </div>
@@ -66,9 +66,9 @@
       </section>
       <section class="glass panel" data-panel="snow" id="panel-snow" aria-label="雪花设置" hidden>
         <div class="sliders">
-          <label>数量 <input id="amount" data-weather="amount" type="range" min="0" max="100" value="33"><output for="amount">33</output></label>
+          <label>数量 <input id="amount" data-weather="amount" type="range" min="0" max="100" value="49"><output for="amount">49</output></label>
           <label>风向 <input id="wind" data-weather="wind" type="range" min="-100" max="100" value="-8"><output for="wind">左 8</output></label>
-          <label>速度 <input id="speed" data-weather="speed" type="range" min="0" max="100" value="22"><output for="speed">22</output></label>
+          <label>速度 <input id="speed" data-weather="speed" type="range" min="0" max="100" value="23"><output for="speed">23</output></label>
         </div>
         <p data-hint="snow"></p>
       </section>
@@ -90,14 +90,18 @@
         </div>
         <div id="works-image">
           <div class="card-settings">
-            <label>边框
+            <label>卡面
               <select id="card-frame">
-                <option value="none">原图</option>
-                <option value="linen">雪白细框</option>
-                <option value="glacier">雾蓝明信片</option>
+                <option value="linen">初雪来信</option>
+                <option value="midnight">冬夜礼物</option>
+                <option value="none">雪地原图</option>
               </select>
             </label>
-            <label class="check"><input id="card-date" type="checkbox"> 日期</label>
+            <label class="check"><input id="card-date" type="checkbox" checked> 日期</label>
+          </div>
+          <div id="card-sample">
+            <canvas id="card-preview" tabindex="0" aria-label="拖动预览或用方向键调整许愿卡取景"></canvas>
+            <span>拖动调整取景</span>
           </div>
           <button type="button" class="action" id="save-image">保存 PNG</button>
         </div>
@@ -140,6 +144,6 @@
     </div>
     <p class="glass error" id="render-error" role="alert" hidden>此设备暂时无法渲染雪地。请使用支持 WebGL 2 的浏览器重新打开。</p>
   </main>
-  <script type="module" src="./app.js?v=10"></script>
+  <script type="module" src="./app.js?v=14"></script>
 </body>
 </html>

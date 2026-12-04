@@ -1,6 +1,6 @@
-const CLOSE = .31;
-const OPEN = .44;
-const MAX_GAP = 160;
+const CLOSE = .35;
+const OPEN = .47;
+const MAX_GAP = 175;
 
 const clamp = (value) => Math.max(0, Math.min(1, value));
 export const mapIndex = (point) => ({ x: clamp((.94 - point.x) / .88), y: clamp((point.y - .08) / .84) });
@@ -25,32 +25,35 @@ export class PinchGesture {
   }
 
   accept(hand, time, aspect) {
-    if (!hand || time - this.lastTime > MAX_GAP) this.clear();
-    if (!hand) return;
-
-    const wrist = hand[0], thumb = hand[4], index = hand[8];
-    if (!wrist || !thumb || !index || index.x < .025 || index.x > .975 || index.y < .025 || index.y > .975) {
-      this.clear();
-      return;
-    }
+    if (time - this.lastTime > MAX_GAP) this.clear();
+    const wrist = hand?.[0], thumb = hand?.[4], index = hand?.[8];
+    if (!wrist || !thumb || !index) return;
     const palm = (distance(wrist, hand[9], aspect) + distance(hand[5], hand[17], aspect)) * .5;
-    if (!Number.isFinite(palm) || palm < .035) {
+    if (!Number.isFinite(palm) || palm < .028 || !Number.isFinite(index.x) || !Number.isFinite(index.y)) return;
+
+    const ratio = distance(thumb, index, aspect) / palm;
+    const point = mapIndex(index);
+    const elapsed = time - this.lastTime;
+    const jump = this.previous ? distance(point, this.previous, 1) : 0;
+    if (jump > .18 || (elapsed > 67 && jump > .079)) {
       this.clear();
+      this.previous = this.smoothed = point;
+      this.lastTime = time;
+      this.armed = ratio >= OPEN;
       return;
     }
-    const ratio = distance(thumb, index, aspect) / palm;
-    // Leave room between the image border and the edge of the interaction range.
-    const point = mapIndex(index);
-    if (this.previous && distance(point, this.previous, 1) > .17) this.clear();
 
+    const filtered = this.smoothed ?? point;
+    const error = distance(filtered, point, 1);
+    const speed = jump / Math.max(12, Number.isFinite(elapsed) ? elapsed : 33) * 1000;
+    const cutoff = Math.min(29, 4.5 + speed * 9 + error * 46);
+    const seconds = Math.min(45, Number.isFinite(elapsed) ? elapsed : 33) / 1000;
+    const gain = 1 - Math.exp(-Math.PI * 2 * cutoff * seconds);
+    if (error > .0016 || !this.smoothed) {
+      this.smoothed = { x: filtered.x + (point.x - filtered.x) * gain, y: filtered.y + (point.y - filtered.y) * gain };
+    }
     this.lastTime = time;
     this.previous = point;
-    const smoothed = this.smoothed ?? point;
-    const weight = .36 + Math.min(.34, distance(smoothed, point, 1) * 5);
-    this.smoothed = {
-      x: smoothed.x + (point.x - smoothed.x) * weight,
-      y: smoothed.y + (point.y - smoothed.y) * weight
-    };
 
     if (ratio >= OPEN) {
       if (this.drawing) this.end();
@@ -61,7 +64,7 @@ export class PinchGesture {
       this.extend(this.smoothed, time);
     } else if (this.armed && ratio <= CLOSE) {
       this.closeSince ??= time;
-      if (time - this.closeSince >= 45) {
+      if (time - this.closeSince >= 22) {
         this.drawing = true;
         this.armed = false;
         this.begin(this.smoothed, time);
@@ -70,6 +73,7 @@ export class PinchGesture {
       this.closeSince = null;
     }
   }
+
 }
 
 export class CameraTracking {
@@ -142,7 +146,7 @@ export class CameraTracking {
     const tick = (now) => {
       if (!this.active || generation !== this.generation) return;
       if (!document.hidden && video.readyState >= 2 && !this.stream.getVideoTracks()[0].muted
-          && video.currentTime !== this.mediaTime && now - this.lastTime >= 29) {
+          && video.currentTime !== this.mediaTime && now - this.lastTime >= 24) {
         this.lastTime = now;
         this.mediaTime = video.currentTime;
         try {

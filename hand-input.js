@@ -1,4 +1,4 @@
-import { PinchGesture, mapIndex } from './gestures.js?v=10';
+import { PinchGesture, mapIndex } from './gestures.js?v=14';
 
 const CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
@@ -74,7 +74,7 @@ export class HandInput {
     if (track.sweeping) this.actions.end(track.id);
   }
 
-  match(hands, tags) {
+  match(hands, tags, time) {
     const next = [];
     const available = new Set(this.tracks);
     const pairs = hands.flatMap((hand, index) => this.tracks.map(track => {
@@ -83,12 +83,16 @@ export class HandInput {
       return { track, index, gap: delta + labelPenalty, delta };
     })).sort((a, b) => a.gap - b.gap);
     for (const { track, index, delta } of pairs) {
-      if (delta < .29 && available.has(track) && !next[index]) {
+      if (delta < .23 && available.has(track) && !next[index]) {
         next[index] = track;
         available.delete(track);
       }
     }
-    for (const track of available) this.drop(track);
+    const missing = [];
+    for (const track of available) {
+      if (time - track.seen <= (track.sweeping ? 230 : 150)) missing.push(track);
+      else this.drop(track);
+    }
     for (let i = 0; i < hands.length; i++) {
       if (!next[i]) {
         const id = 'hand' + ++this.serial;
@@ -101,15 +105,16 @@ export class HandInput {
         next[i] = track;
       }
       next[i].wrist = hands[i][0];
-      next[i].label = tags[i];
+      next[i].label = tags[i] ?? next[i].label;
+      next[i].seen = time;
     }
-    this.tracks = next;
+    this.tracks = [...next, ...missing];
     return next;
   }
 
   accept(result, time, aspect, mode) {
     const hands = result.landmarks;
-    const tracks = this.match(hands, (result.handedness ?? []).map(entry => entry[0]?.categoryName));
+    const tracks = this.match(hands, (result.handedness ?? []).map(entry => entry[0]?.categoryName), time);
     const meas = hands.map((hand, i) => {
       const rawPalm = average(hand[0], hand[9]);
       const current = map(rawPalm);
@@ -124,35 +129,37 @@ export class HandInput {
         distance(hand[tip], hand[0]) > distance(hand[tip - 2], hand[0]) + palmLength * .21
       );
       const extended = fingers.filter(Boolean).length;
-      const open = extended === 4 && distance(hand[4], hand[8]) > palmLength * .40;
+      const open = extended >= 3 && distance(hand[4], hand[8]) > palmLength * .41;
       const victory = fingers[0] && fingers[1] && !fingers[2] && !fingers[3]
         && distance(hand[8], hand[12]) > palmLength * .25;
       if (victory) track.vSince ??= time;
       else track.vSince = null;
       if (open) track.openSince ??= time;
-      else track.openSince = null;
+      else if (!track.sweeping) track.openSince = null;
       track.palm = smooth;
+      if (open) track.openAt = time;
       return { point: smooth, rawPalm, dx: previous ? smooth.x - previous.x : 0, dy: previous ? smooth.y - previous.y : 0,
-        stable: !!previous && step < .23, open: track.openSince !== null && time - track.openSince >= 48,
+        stable: !!previous && step < .14, openNow: open, open: track.openSince !== null && time - track.openSince >= 48,
         victory: track.vSince !== null && time - track.vSince >= 88,
         grip: extended <= 2 || distance(hand[4], hand[8]) < palmLength * .29, palmLength };
     });
     const hasPair = mode === 'ball' && hands.length === 2;
-    if (mode === 'ball') this.pair(hasPair ? meas : null);
+    if (mode === 'ball') this.pair(hasPair ? meas : null, time, aspect);
     // Keep the same primary hand if the detector changes its result ordering.
     const primary = [...tracks].sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)))[0];
     const cursors = [];
     for (let i = 0; i < tracks.length; i++) {
       const track = tracks[i];
       const hand = meas[i];
-      const sweepMotion = hand.open && hand.stable && !this.gather?.forming
-        && Math.abs(hand.dx) > .0036 && Math.abs(hand.dx) > Math.abs(hand.dy) * 1.23;
+      const sweepMotion = mode !== 'ball' && hand.open && hand.stable && !track.pinch.drawing
+        && Math.abs(hand.dx) > .0044 && Math.abs(hand.dx) > Math.abs(hand.dy) * 1.04;
       if (sweepMotion) track.sweepAt = time;
-      const sweeping = hand.open && hand.stable && !this.gather?.forming && time - (track.sweepAt ?? -999) < 140;
+      const sweeping = mode !== 'ball' && (sweepMotion || track.sweeping
+        && time - (track.openAt ?? -999) <= 220 && time - (track.sweepAt ?? -999) <= 350);
       if (sweeping) {
         track.pinch.clear();
         if (!track.sweeping) this.actions.begin(track.id, hand.point, 'erase');
-        else this.actions.move(track.id, hand.point);
+        else if (hand.stable && hand.openNow) this.actions.move(track.id, hand.point);
         track.sweeping = true;
       } else if (track.sweeping) {
         this.actions.end(track.id);
@@ -171,44 +178,81 @@ export class HandInput {
 
       const tip = track.pinch.smoothed ?? mapIndex(hands[i][8]);
       const point = sweeping || snow ? hand.point : tip;
-      cursors.push({ ...point, id: track.id, primary: track === primary,
-        state: sweeping ? 'sweep' : snow ? 'weather' : track.pinch.drawing ? 'down' : 'ready' });
+      track.lastCursor = { ...point, id: track.id, primary: track === primary,
+        state: sweeping ? 'sweep' : snow ? 'weather' : this.gather?.forming ? 'weather'
+          : track.pinch.drawing ? 'down' : 'ready' };
+      cursors.push(track.lastCursor);
+    }
+    for (const track of this.tracks) {
+      if (!tracks.includes(track) && track.lastCursor && cursors.length < 2) cursors.push(track.lastCursor);
     }
     return cursors;
   }
 
-  pair(pair) {
+  pair(pair, time, aspect) {
     if (!pair) {
-      if (this.gather?.forming) this.actions.place();
+      if (!this.gather || time - this.gather.seen <= 390) return;
+      if (this.gather.forming) this.actions.place();
       this.gather = null;
       return;
     }
+
     const [a, b] = pair;
-    if (!a.stable || !b.stable) return;
     const center = average(a.point, b.point);
-    const gap = distance(a.rawPalm, b.rawPalm) / Math.max(.094, (a.palmLength + b.palmLength) * .5);
-    const near = gap < 2.0, apart = gap > 2.43;
-    this.gather ??= { ready: false, forming: false, apart: true, readyFrames: 0 };
-    const group = this.gather;
-    if (group.forming && a.open && b.open && apart) {
-      this.actions.place();
-      this.gather = { ready: false, forming: false, apart: true, readyFrames: 0 };
-    } else if (group.forming) {
-      const knead = near && group.apart && (a.grip || b.grip);
-      this.actions.knead(center, knead ? 1 : 0);
-      if (knead) group.apart = false;
-      if (apart) group.apart = true;
-    } else if (apart) {
-      group.ready = true;
-      group.readyFrames = 0;
-    } else if (group.ready && near && (a.grip || b.grip)) {
-      if (++group.readyFrames >= 2) {
-        this.actions.gather(center);
-        group.forming = true;
-        group.apart = false;
+    const dx = (a.rawPalm.x - b.rawPalm.x) * Math.min(1.6, aspect);
+    const dy = a.rawPalm.y - b.rawPalm.y;
+    const gap = Math.hypot(dx, dy) / Math.max(.068, (a.palmLength + b.palmLength) * .5);
+    const group = this.gather ??= { seen: time, forming: false, closeFrames: 0, lastKnead: -999, gripped: false };
+    group.seen = time;
+    const near = gap <= 2.18;
+    const apart = gap >= 2.67;
+    const gripped = a.grip || b.grip;
+    const bothOpen = a.open && b.open;
+    const approaching = group.gap !== undefined && gap < group.gap - .038;
+    group.gap = gap;
+
+    if (!group.forming) {
+      if (near && a.stable && b.stable) {
+        group.closeFrames++;
+        if (group.closeFrames >= 2) {
+          this.actions.gather(center);
+          group.forming = true;
+          group.center = center;
+          group.lastKnead = time;
+          group.apart = false;
+          group.gripped = gripped;
+        }
+      } else if (!near) {
+        group.closeFrames = 0;
       }
-    } else {
-      group.readyFrames = 0;
+      return;
     }
+    if (bothOpen && apart) {
+      group.releaseAt ??= time;
+      if (time - group.releaseAt >= 75) {
+        this.actions.place();
+        this.gather = null;
+      }
+      return;
+    }
+    group.releaseAt = null;
+    if (!a.stable || !b.stable || distance(group.center, center) > .22) {
+      group.center = center;
+      return;
+    }
+    let force = 0;
+    if (time - group.lastKnead >= 120) {
+      if (near && (group.apart || gripped && !group.gripped)) force = 1;
+      else if (near && approaching && gripped) force = .27;
+    }
+    if (force) {
+      group.lastKnead = time;
+      group.apart = false;
+    } else if (gap > 2.36) {
+      group.apart = true;
+    }
+    group.gripped = gripped;
+    group.center = center;
+    this.actions.knead(center, force);
   }
 }

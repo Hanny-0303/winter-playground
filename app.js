@@ -1,11 +1,12 @@
-import { SnowField, LIGHTS } from './snowfield.js?v=10';
-import { CameraTracking } from './gestures.js?v=10';
-import { HandInput, HandPreview } from './hand-input.js?v=10';
-import { STAMPS } from './stamps.js?v=10';
-import { Aim } from './aim.js?v=10';
-import { SnowSound } from './sound.js?v=10';
-import { World, STEP } from './world.js?v=10';
-import { clockLabel, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=10';
+import { cropBounds, renderPostcard } from './postcard.js?v=14';
+import { SnowField, LIGHTS } from './snowfield.js?v=14';
+import { CameraTracking } from './gestures.js?v=14';
+import { HandInput, HandPreview } from './hand-input.js?v=14';
+import { STAMPS } from './stamps.js?v=14';
+import { Aim } from './aim.js?v=14';
+import { SnowSound } from './sound.js?v=14';
+import { World, STEP } from './world.js?v=14';
+import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=14';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('snow');
@@ -22,13 +23,17 @@ const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(value, high))
 const round = (value) => Math.round(value * 10000) / 10000;
 const aim = new Aim(byId('hand-cursors'), byId('stamp-outline'));
 const sound = new SnowSound();
+const cardSource = document.createElement('canvas');
+const cardPreview = byId('card-preview');
+const cardCrop = { x: .5, y: .5 };
+let cardDrag = null;
 const playSound = (type, strength) => sound.play(type, strength);
 const preview = new HandPreview(byId('hand-video'), byId('hand-bones'));
 
 const hints = {
   draw: ['按住并拖动，在雪上写字。', '捏合落笔，松开抬笔。一只或两只手都可直接写。'],
   stamp: ['选中图案，点击雪面盖章。', '选中图案，食指定位后捏合盖章。'],
-  ball: ['在空雪地按住拖动抓雪，来回揉圆，松开放下。按住雪球可推滚。', '双手靠近抓雪，反复合拢与分开揉圆，张开双手放下。单手捏合可推滚。'],
+  ball: ['在空雪地按住拖动抓雪，来回揉圆，松开放下。按住雪球可推滚。', '双手慢慢靠拢抓雪，反复合拢和分开揉大，张开双手向外分开便可放下。单手捏合可推滚。'],
   erase: ['按住并扫过笔迹或印章。', '在雪地上张开手掌横扫，使用任何工具时都可触发。'],
   snow: ['拖动滑块或在雪地拖动，调整雪势。', '在雪花工具里比 V，上下调雪量，左右调风向，移动快慢改变雪速。'],
   magic: ['按住拖动仙女棒，在雪地上方画出光轨。', '捏合点亮仙女棒，挥动留下金色光轨，松开熄灭。']
@@ -202,6 +207,7 @@ function connect() {
       const type = button.dataset.works;
       byId('works-image').hidden = type !== 'image';
       byId('works-record').hidden = type !== 'record';
+      if (type === 'image') refreshCard();
       for (const option of document.querySelectorAll('[data-works]')) {
         option.setAttribute('aria-pressed', String(option === button));
       }
@@ -214,11 +220,16 @@ function connect() {
     setPanel(null);
     dock.querySelector('[data-tool="draw"]').focus();
   });
+  connectCard();
   byId('save-image').addEventListener('click', () => {
-    field.render();
-    live.drawOverlay();
-    saveImage(field, effects, byId('card-frame').value, byId('card-date').checked,
-      () => say('保存图片失败，请重试。'));
+    const theme = byId('card-frame').value;
+    const snapshot = theme === 'none' ? null : cardSource;
+    if (!snapshot) {
+      field.render();
+      live.drawOverlay();
+    }
+    saveImage(field, effects, theme, byId('card-date').checked,
+      () => say('保存图片失败，请重试。'), cardCrop, snapshot);
   });
   byId('record').addEventListener('click', toggleRecording);
   byId('record-indicator').addEventListener('click', toggleRecording);
@@ -253,7 +264,7 @@ function connect() {
   });
   window.addEventListener('blur', endInputs);
   window.addEventListener('pointerdown', () => {
-    if (sound.effects) sound.enable();
+    if (sound.effects || sound.music) sound.enable();
   }, { passive: true, capture: true });
   window.addEventListener('pagehide', stopCamera);
   window.addEventListener('resize', () => {
@@ -333,12 +344,55 @@ function selectTool(tool) {
 
 function setPanel(name) {
   panel = name;
+  if (name === 'works' && !byId('works-image').hidden) refreshCard();
   for (const element of panels) element.hidden = element.dataset.panel !== name;
   for (const button of toolButtons) {
     const tool = button.dataset.tool;
     button.setAttribute('aria-expanded', String(tool === name));
     if (interactionTools.has(tool)) button.setAttribute('aria-pressed', String(tool === mode));
   }
+}
+
+function refreshCard(snapshot = true) {
+  const card = byId('card-frame').value;
+  byId('card-sample').hidden = card === 'none';
+  if (snapshot) {
+    field.render();
+    live.drawOverlay();
+    composite(cardSource, field, effects);
+  }
+  if (card === 'none') return;
+  renderPostcard(cardPreview, cardSource, card, byId('card-date').checked ? today() : null, cardCrop, 320);
+}
+
+function connectCard() {
+  byId('card-frame').addEventListener('change', () => refreshCard(cardSource.width <= 300));
+  byId('card-date').addEventListener('change', () => refreshCard(false));
+  cardPreview.addEventListener('pointerdown', event => {
+    cardPreview.setPointerCapture(event.pointerId);
+    cardDrag = { x: event.clientX, y: event.clientY };
+  });
+  cardPreview.addEventListener('pointermove', event => {
+    if (!cardDrag) return;
+    const { w, h } = cropBounds(cardSource);
+    const bounds = cardPreview.getBoundingClientRect();
+    const deltaX = (cardDrag.x - event.clientX) * w / (bounds.width * .916);
+    const deltaY = (cardDrag.y - event.clientY) * h / (bounds.height * .765);
+    if (cardSource.width - w > 1) cardCrop.x = clamp(cardCrop.x + deltaX / (cardSource.width - w));
+    if (cardSource.height - h > 1) cardCrop.y = clamp(cardCrop.y + deltaY / (cardSource.height - h));
+    cardDrag = { x: event.clientX, y: event.clientY };
+    refreshCard(false);
+  });
+  cardPreview.addEventListener('lostpointercapture', () => { cardDrag = null; });
+  cardPreview.addEventListener('keydown', event => {
+    const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const step = directions[event.key];
+    if (!step) return;
+    event.preventDefault();
+    cardCrop.x = clamp(cardCrop.x + step[0] * .075);
+    cardCrop.y = clamp(cardCrop.y + step[1] * .075);
+    refreshCard(false);
+  });
 }
 
 function syncHints() {
@@ -409,7 +463,7 @@ async function startCamera() {
     return;
   }
   endInputs();
-  if (sound.effects) sound.enable();
+  if (sound.effects || sound.music) sound.enable();
   setCameraState('loading');
   sayCamera('');
   try {

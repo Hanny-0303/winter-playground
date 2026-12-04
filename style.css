@@ -189,3 +189,12 @@ progress { width: calc(100% - 12px); height: 6px; accent-color: #48758c; vertica
 .sound-controls button svg { width: 17px; height: 17px }
 .sound-controls button[aria-pressed="false"] { opacity: .64 }
 .indicator { top: max(65px, calc(env(safe-area-inset-top) + 50px)) }
+
+#card-sample { display: grid; justify-items: center; gap: 6px; padding: 4px 0 10px }
+#card-sample canvas {
+  display: block; width: min(164px, 28vh); height: auto; aspect-ratio: 4 / 5; touch-action: none;
+  cursor: grab; border-radius: 3px; box-shadow: 0 4px 12px #142d4b38;
+}
+#card-sample canvas:active { cursor: grabbing }
+#card-sample canvas:focus-visible { outline: 2px solid #345e73; outline-offset: 3px }
+#card-sample span { font-size: 13px; color: #4c6879 }
