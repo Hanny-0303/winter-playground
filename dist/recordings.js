@@ -1,4 +1,5 @@
-import { STEP } from './world.js?v=10';
+import { CARDS, renderPostcard } from './postcard.js?v=14';
+import { STEP } from './world.js?v=14';
 
 const KEY = 'winter-playground-recording-v2';
 const VIDEO_TYPES = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
@@ -51,46 +52,35 @@ export function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-const today = () => {
+export const today = () => {
   const d = new Date();
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('.');
 };
 
-export function saveImage(field, overlay, border, includeDate, onFailure) {
-  const snow = document.createElement('canvas');
-  composite(snow, field, overlay);
-  const card = document.createElement('canvas');
-  const padding = border === 'none' ? 0 : Math.max(14, Math.round(Math.min(snow.width, snow.height) * .041));
-  const footer = border === 'glacier' ? padding * 1.35 : 0;
-  card.width = snow.width + padding * 2;
-  card.height = snow.height + padding * 2 + footer;
-  const ctx = card.getContext('2d');
-  ctx.fillStyle = border === 'glacier' ? '#e2ebf2' : '#f7f5ef';
-  ctx.fillRect(0, 0, card.width, card.height);
-  ctx.drawImage(snow, padding, padding);
-  if (border === 'glacier') {
-    ctx.strokeStyle = '#8aa7bb';
-    ctx.lineWidth = Math.max(1, padding / 25);
-    ctx.strokeRect(padding * .55, padding * .55, card.width - padding * 1.10, card.height - padding * 1.10);
-  }
-  if (includeDate) {
-    const text = today();
+export function saveImage(field, overlay, border, includeDate, onFailure, crop, snapshot) {
+  const snow = snapshot ?? document.createElement('canvas');
+  if (!snapshot) composite(snow, field, overlay);
+  let picture = snow;
+  const stampDate = includeDate ? today() : null;
+  const title = CARDS[border]?.title;
+  if (title) {
+    picture = document.createElement('canvas');
+    renderPostcard(picture, snow, border, stampDate, crop);
+  } else if (stampDate) {
+    const ctx = snow.getContext('2d');
     const size = Math.max(16, Math.min(snow.width, snow.height) * .024);
     ctx.font = '500 ' + size + 'px sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'bottom';
-    const x = card.width - Math.max(size, padding);
-    const y = card.height - Math.max(size, padding * .78);
-    if (border === 'none') {
-      const width = ctx.measureText(text).width;
-      ctx.fillStyle = '#eff6fbe6';
-      ctx.fillRect(x - width - size * .52, y - size * 1.27, width + size, size * 1.62);
-    }
+    const x = snow.width - size, y = snow.height - size;
+    const width = ctx.measureText(stampDate).width;
+    ctx.fillStyle = '#eff6fbe6';
+    ctx.fillRect(x - width - size * .52, y - size * 1.27, width + size, size * 1.62);
     ctx.fillStyle = '#30465a';
-    ctx.fillText(text, x, y);
+    ctx.fillText(stampDate, x, y);
   }
-  card.toBlob(blob => {
-    if (blob) download(blob, '雪地作品-' + today() + '.png');
+  picture.toBlob(blob => {
+    if (blob) download(blob, (title ?? '雪地作品') + '-' + today() + '.png');
     else onFailure();
   }, 'image/png');
 }

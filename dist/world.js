@@ -1,5 +1,5 @@
-import { LIGHTS, mix } from './snowfield.js?v=10';
-import { STAMPS, STAMP_RADIUS } from './stamps.js?v=10';
+import { LIGHTS, mix } from './snowfield.js?v=14';
+import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=14';
 
 export const STEP = 1000 / 30;
 const DT = STEP / 1000;
@@ -32,7 +32,7 @@ export class World {
     this.timeline = [];
     this.developing = [];
     this.history = [];
-    this.weather = { amount: 33, wind: -8, speed: 22 };
+    this.weather = { amount: 49, wind: -8, speed: 23 };
     this.weatherClock = 0;
     this.snowLoad = 0;
     this.flakes = [];
@@ -123,8 +123,9 @@ export class World {
     if (mode !== 'draw' && mode !== 'stamp' && mode !== 'erase') return;
     const operation = this.operation();
     if (mode === 'stamp') {
-      if (!STAMPS[key]) return;
-      this.mark(operation, { ...point, r: STAMP_RADIUS, type: 'cut', depth: 1.12, mask: STAMPS[key].shape });
+      const stamp = STAMPS[key] ?? LEGACY_STAMPS[key];
+      if (!stamp) return;
+      this.mark(operation, { ...point, r: STAMP_RADIUS, type: 'cut', depth: 1.12, mask: stamp.shape });
       this.spray(point, 11, .105, .31);
       this.onSound?.('press', .8);
       this.finish(operation);
@@ -167,10 +168,10 @@ export class World {
         tangentX, tangentY, depth: sweep ? 1 : .83 + .17 * (1 - clamp(velocity / 4))
       });
     }
-    const grains = Math.max(2, Math.min(16, Math.ceil(distance / (sweep ? .009 : .013))));
+    const grains = Math.max(1, Math.min(14, Math.ceil(distance / (sweep ? .012 : .016))));
     this.spray(point, grains, sweep ? .073 : .025 * stroke.width, sweep ? .42 : .19,
       -tangentY, tangentX, false, sweep ? 'sweep' : 'dig');
-    this.onSound?.(sweep ? 'sweep' : 'draw', Math.min(1, .21 + velocity * .26));
+    this.onSound?.(sweep ? 'sweep' : 'draw', clamp(.13 + Math.sqrt(velocity) * .48));
     Object.assign(stroke, { point, frame: this.frame, radius, hasMark: true });
   }
 
@@ -280,7 +281,7 @@ export class World {
     const operation = this.operation(this.snapshotBalls());
     this.drag = { id, ball, target: point, offset: { x: ball.x - point.x, y: ball.y - point.y }, operation };
     ball.operation = operation;
-    ball.trail = { x: ball.x, y: ball.y };
+    ball.trail = { x: ball.x, y: ball.y, r: ball.r };
   }
 
   syncBalls() {
@@ -330,10 +331,10 @@ export class World {
     }
     for (const ball of this.balls) {
       const trail = ball.trail;
-      if (trail && ball.operation?.active && spacing(ball, trail) > .017) {
+      if (trail && ball.operation?.active && spacing(ball, trail) > .007) {
         this.mark(ball.operation, { x: ball.x, y: ball.y, fromX: trail.x, fromY: trail.y,
-          r: ball.r * .46, type: 'cut', depth: .18 + ball.r * 1.9 });
-        ball.trail = { x: ball.x, y: ball.y };
+          r: ball.r * .63, fromR: (trail.r ?? ball.r) * .63, type: 'cut', depth: .45 + ball.r * 2.1 });
+        ball.trail = { x: ball.x, y: ball.y, r: ball.r };
       }
     }
     if (moved) this.syncBalls();
@@ -388,16 +389,17 @@ export class World {
   }
 
   stepWeather() {
-    const rate = this.weather.amount * .98;
+    const rate = this.weather.amount * 1.25;
     const wind = this.weather.wind * .0075;
     this.weatherClock += rate * DT;
     while (this.weatherClock >= 1) {
       this.weatherClock--;
       if (this.flakes.length >= 280) break;
-      const z = .18 + this.random() ** .61 * 1.3;
+      const layer = this.random();
+      const z = .18 + layer ** .66 * 1.38;
       const x = (this.random() - .5) * (this.bounds.width + 1.5);
       const y = (this.random() - .5) * (this.bounds.height / .77 + .65) - z * .28;
-      this.flakes.push({ x, y, z, size: .9 + this.random() ** 1.53 * 3.7, seed: this.random() * 10,
+      this.flakes.push({ x, y, z, size: .72 + layer ** 1.58 * 5.6 + this.random() * 1.4, seed: this.random() * 10,
         fast: .62 + this.random() * .85, mass: this.random() });
     }
     for (const flake of this.flakes) {
@@ -420,19 +422,26 @@ export class World {
 
   waveSparkler(id, point) {
     if (!this.magic) return;
-    const previous = this.sparklers.get(id) ?? point;
-    this.sparklers.set(id, point);
-    const distance = spacing(previous, point);
-    if (distance > .003) {
-      const life = 1.65;
-      this.lightTrails.push({ a: previous, b: point, life, total: life });
-      const sparks = Math.min(22, 3 + Math.ceil(distance * 31));
-      for (let i = 0; i < sparks; i++) {
-        const step = this.random();
-        this.spark({ x: mix(previous.x, point.x, step), y: mix(previous.y, point.y, step) });
-      }
-      this.onSound?.('spark', clamp(.30 + distance * 2.2));
+    let stroke = this.sparklers.get(id);
+    if (!stroke) {
+      stroke = { ...point, points: [{ ...point, distance: 0, frame: this.frame }], distance: 0 };
+      this.sparklers.set(id, stroke);
+      this.lightTrails.push(stroke);
+      this.onSound?.('spark', .43);
+      return;
     }
+
+    if (!this.lightTrails.includes(stroke)) this.lightTrails.push(stroke);
+    const delta = spacing(stroke, point);
+    if (delta < .003) return;
+    const gain = .76 + Math.min(.24, delta);
+    const x = mix(stroke.x, point.x, gain), y = mix(stroke.y, point.y, gain);
+    stroke.distance += Math.hypot(x - stroke.x, y - stroke.y);
+    Object.assign(stroke, { x, y });
+    stroke.points.push({ x, y, distance: stroke.distance, frame: this.frame });
+    if (stroke.points.length > 220) stroke.points.shift();
+    for (let i = 0; i < Math.min(13, 3 + Math.ceil(delta * 21)); i++) this.spark(stroke);
+    this.onSound?.('spark', clamp(.49 + delta * 2));
   }
 
   spark(point) {
@@ -441,36 +450,68 @@ export class World {
     const speed = .25 + this.random() ** 1.52 * 1.30;
     const life = .21 + this.random() * .67;
     this.dust.push({
-      ...point, z: .085, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+      x: point.x, y: point.y, z: .085, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
       vz: this.random() * .87 - .15, size: .6 + this.random() * 1.25, life, total: life,
       shade: this.random() > .51 ? 1 : 0, kind: 'spark'
     });
   }
 
   drawSparkler(ctx, width, height, density) {
-    const at = (p) => {
-      const q = this.field.project(p.x, p.y, .07);
-      return { x: q.x * width, y: q.y * height };
-    };
-    ctx.lineCap = 'round';
-    for (const glow of [true, false]) {
-      for (const { a, b, life, total } of this.lightTrails) {
-        const alpha = clamp(life / total);
-        const p = at(a), q = at(b);
-        ctx.strokeStyle = glow ? 'rgba(239,130,25,' + alpha * .35 + ')'
-          : 'rgba(255,235,162,' + alpha * .94 + ')';
-        ctx.lineWidth = (glow ? 6.6 : 1.8) * density;
-        ctx.shadowBlur = glow ? 7 * density : 0;
-        ctx.shadowColor = '#f38329';
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(q.x, q.y);
-        ctx.stroke();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    for (const trail of this.lightTrails) {
+      const points = trail.points;
+      if (points.length < 2) continue;
+      const path = [];
+      let prior = this.field.project(points[0].x, points[0].y, .085);
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i];
+        const end = this.field.project(b.x, b.y, .085);
+        const before = this.field.project(points[Math.max(0, i - 2)].x, points[Math.max(0, i - 2)].y, .085);
+        const c = points[Math.min(points.length - 1, i + 1)];
+        const after = this.field.project(c.x, c.y, .085);
+        const steps = Math.max(2, Math.min(92, Math.ceil((b.distance - a.distance) * 105)));
+        for (let n = 0; n <= steps; n++) {
+          const t = n / steps, t2 = t * t, t3 = t2 * t;
+          const curve = (v0, v1, v2, v3) =>
+            .5 * (2 * v1 + (-v0 + v2) * t + (2 * v0 - 5 * v1 + 4 * v2 - v3) * t2
+              + (-v0 + 3 * v1 - 3 * v2 + v3) * t3);
+          path.push({ x: curve(before.x, prior.x, end.x, after.x) * width,
+            y: curve(before.y, prior.y, end.y, after.y) * height,
+            phase: mix(a.distance, b.distance, t) * 39,
+            opacity: clamp(1 - (this.frame - mix(a.frame, b.frame, t)) / 86) });
+        }
+        prior = end;
+      }
+
+      for (const [radius, lineWidth, tint] of [
+        [0, 9, '217,113,28'], [9, 1.3, '255,170,65'], [-9, .95, '255,217,131'], [0, 2.0, '255,239,188']
+      ]) {
+        ctx.lineWidth = lineWidth * density;
+        for (let i = 1; i < path.length; i++) {
+          const a = path[i - 1], b = path[i];
+          const rotation = this.frame * .23;
+          const phase = b.phase - rotation;
+          const depth = radius ? .34 + .66 * (.5 + .5 * Math.cos(phase) * Math.sign(radius)) : 1;
+          const wave = radius ? .55 + .45 * Math.sin(b.phase * 1.2 - this.frame * .3) ** 2 : 1;
+          const alpha = (a.opacity + b.opacity) * .5 * depth * wave * (radius ? .85 : lineWidth > 5 ? .19 : .92);
+          if (alpha < .012) continue;
+          const angle = Math.atan2(b.y - a.y, b.x - a.x);
+          const sx = -Math.sin(angle), sy = Math.cos(angle);
+          const spiral = (point) => Math.sin(point.phase - rotation) * radius * density;
+          const offsetA = spiral(a), offsetB = spiral(b);
+          ctx.strokeStyle = 'rgba(' + tint + ',' + alpha + ')';
+          ctx.beginPath();
+          ctx.moveTo(a.x + sx * offsetA, a.y + sy * offsetA);
+          ctx.lineTo(b.x + sx * offsetB, b.y + sy * offsetB);
+          ctx.stroke();
+        }
       }
     }
-    ctx.shadowBlur = 0;
+
     for (const p of this.sparklers.values()) {
-      const q = at(p), radius = (9 + 1.5 * Math.sin(this.frame * 1.6)) * density;
+      const screen = this.field.project(p.x, p.y, .085);
+      const q = { x: screen.x * width, y: screen.y * height };
+      const radius = (9 + 1.5 * Math.sin(this.frame * 1.6)) * density;
       const glowRadius = 43 * density;
       const ground = ctx.createRadialGradient(q.x, q.y, 1, q.x, q.y, glowRadius);
       ground.addColorStop(0, '#ffd19b59');
@@ -495,9 +536,12 @@ export class World {
     for (const point of this.sparklers.values()) {
       this.spark(point);
       this.spark(point);
+      this.onSound?.('spark', .38);
     }
-    for (const trail of this.lightTrails) trail.life -= DT;
-    this.lightTrails = this.lightTrails.filter(trail => trail.life > 0);
+    for (const trail of this.lightTrails) {
+      trail.points = trail.points.filter((point, index) => this.frame - point.frame < 87 || index === trail.points.length - 1);
+    }
+    this.lightTrails = this.lightTrails.filter(trail => this.frame - trail.points.at(-1).frame < 87);
     for (const p of this.dust) {
       p.x += p.vx * DT;
       p.y += p.vy * DT;
@@ -530,7 +574,7 @@ export class World {
       if (x < -16 || y < -16 || x > width + 16 || y > height + 16) return;
       const r = p.size * density;
       const rgb = glow ? palette[p.shade] : snowColor;
-      if (glow || p.z > .74) {
+      if (glow || p.z > .96 && p.mass < .44) {
         const radius = r * (glow ? 3.5 : 1.42);
         const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
         gradient.addColorStop(0, 'rgba(' + rgb + ',' + alpha + ')');
@@ -548,12 +592,25 @@ export class World {
         ctx.fillStyle = 'rgba(' + rgb + ',' + alpha + ')';
         if (p.mass !== undefined && r > 1.1) {
           ctx.fillStyle = 'rgba(255,255,255,' + alpha + ')';
-          ctx.shadowColor = '#456d9bab';
+          ctx.shadowColor = '#3c639878';
           ctx.shadowBlur = 3 * density;
         }
+        const turn = (p.seed ?? .7) + this.frame * .014;
         ctx.beginPath();
-        ctx.ellipse(x, y, r, r * .65, p.seed ?? .7, 0, Math.PI * 2);
-        ctx.fill();
+        if (p.mass > .57 && r > 2.95) {
+          ctx.lineWidth = Math.max(.9, r * .27);
+          ctx.strokeStyle = 'rgba(252,254,255,' + alpha + ')';
+          for (let i = 0; i < 6; i++) {
+            const angle = turn + i * Math.PI / 3;
+            const length = r * (.73 + (i % 3) * .19);
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+          }
+          ctx.stroke();
+        } else {
+          ctx.ellipse(x, y, r, r * (p.mass === undefined ? .65 : .70), turn, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.shadowBlur = 0;
       }
       if (p.kind !== 'spark') return;
