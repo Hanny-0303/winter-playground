@@ -1,9 +1,11 @@
-import { LIGHTS, mix } from './snowfield.js?v=23';
-import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=23';
+import { makeSparkleTextures } from './sparkle-texture.js?v=24';
+import { LIGHTS, mix } from './snowfield.js?v=24';
+import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=24';
 
 export const STEP = 1000 / 30;
 export const SWEEP_RADIUS = .112;
 const SPARK_TRAIL_FRAMES = 108;
+const GLITTER_SPACING = .0068;
 const SPARK_SPACING = .022;
 const SPARK_STYLES = [
   { min: .39, spread: .47, color: '255,197,96', core: '255,232,170' },
@@ -449,9 +451,10 @@ export class World {
     if (!this.magic) return;
     let stroke = this.sparklers.get(id);
     if (!stroke) {
-      stroke = { ...point, points: [{ ...point, distance: 0, frame: this.frame }], distance: 0, unfinishedSparks: 0 };
+      stroke = { ...point, frame: this.frame, stars: [], unfinishedSparks: 0, unfinishedGlitter: 0 };
       this.sparklers.set(id, stroke);
       this.lightTrails.push(stroke);
+      for (let i = 0; i < 7; i++) this.spark(point);
       this.onSound?.('spark', .43);
       return;
     }
@@ -461,9 +464,8 @@ export class World {
     if (delta < .003) return;
     const from = { x: stroke.x, y: stroke.y };
     const { x, y } = point;
-    stroke.distance += delta;
-    Object.assign(stroke, { x, y });
-    stroke.points.push({ x, y, distance: stroke.distance, frame: this.frame });
+    Object.assign(stroke, { x, y, frame: this.frame });
+    this.seedGlitter(stroke, from, point, delta);
     const first = SPARK_SPACING - stroke.unfinishedSparks;
     stroke.unfinishedSparks = (stroke.unfinishedSparks + delta) % SPARK_SPACING;
     const expected = 1 + Math.floor((delta - first) / SPARK_SPACING);
@@ -474,6 +476,34 @@ export class World {
       this.spark({ x: mix(from.x, x, t), y: mix(from.y, y, t) });
     }
     this.onSound?.('spark', clamp(.49 + delta * 2));
+  }
+
+  seedGlitter(stroke, from, to, distance) {
+    const first = GLITTER_SPACING - stroke.unfinishedGlitter;
+    stroke.unfinishedGlitter = (stroke.unfinishedGlitter + distance) % GLITTER_SPACING;
+    const count = 1 + Math.floor((distance - first) / GLITTER_SPACING);
+    const dx = (to.x - from.x) / distance, dy = (to.y - from.y) / distance;
+    for (let i = 0; i < count; i++) {
+      const offset = first + i * GLITTER_SPACING;
+      const along = (offset + (this.random() - .5) * GLITTER_SPACING * .86) / distance;
+      const x = mix(from.x, to.x, along), y = mix(from.y, to.y, along);
+      this.addGlitter(stroke, x, y, dx, dy, false);
+      if (this.random() > .28) this.addGlitter(stroke, x, y, dx, dy, true);
+    }
+  }
+
+  addGlitter(stroke, x, y, dx, dy, outer) {
+    const side = (this.random() - .5) * (outer ? .083 : .036);
+    const chance = this.random();
+    const shade = chance < .54 || outer ? 0 : chance < .90 ? 1 : 2;
+    const size = shade === 2 ? 5.1 + this.random() * 4.4 : 2.0 + this.random() * (shade === 0 ? 2.6 : 4.2);
+    const drift = side * (outer ? .54 : .23);
+    stroke.stars.push({
+      x: x - dy * side, y: y + dx * side, vx: -dy * drift, vy: dx * drift,
+      z: .085 + (this.random() - .5) * .023, frame: this.frame,
+      life: SPARK_TRAIL_FRAMES * (.56 + this.random() * .44),
+      phase: this.random() * Math.PI * 2, size, shade
+    });
   }
 
   spark(point) {
@@ -492,61 +522,35 @@ export class World {
   }
 
   drawSparkler(ctx, width, height, density) {
-    ctx.lineCap = ctx.lineJoin = 'round';
+    if (!this.lightTrails.length) return;
+    this.sparkleTextures ??= makeSparkleTextures();
     const active = new Set(this.sparklers.values());
     for (const trail of this.lightTrails) {
-      const path = trail.points.map(point => {
-        const screen = this.field.project(point.x, point.y, .085);
-        return { ...point, x: screen.x * width, y: screen.y * height };
-      });
-      const head = path.at(-1);
-      const headAge = this.frame - head.frame;
-      let from = 1;
-      let shade = 0;
-      for (let i = 1; i <= path.length; i++) {
-        const point = path[i];
-        const age = point ? clamp(1 - (this.frame - point.frame) / SPARK_TRAIL_FRAMES) : 0;
-        const distance = point ? head.distance - point.distance : 0;
-        const band = Math.round(age ** 1.7 * (.51 + .49 * Math.exp(-distance * 2.5)) * 22);
-        if (band === shade) continue;
-        if (shade > 0) {
-          const alpha = shade / 22;
-          ctx.beginPath();
-          ctx.moveTo(path[from - 1].x, path[from - 1].y);
-          for (let n = from; n < i; n++) ctx.lineTo(path[n].x, path[n].y);
-          ctx.strokeStyle = 'rgba(194,108,29,' + alpha * .28 + ')';
-          ctx.lineWidth = (10.5 - alpha * 3.4) * density;
-          ctx.stroke();
-          ctx.strokeStyle = 'rgba(238,158,43,' + alpha * .75 + ')';
-          ctx.lineWidth = 3.4 * density;
-          ctx.stroke();
-          ctx.strokeStyle = 'rgba(255,222,126,' + alpha * .98 + ')';
-          ctx.lineWidth = 1.55 * density;
-          ctx.stroke();
-        }
-        from = i;
-        shade = band;
+      for (const star of trail.stars) {
+        const elapsed = this.frame - star.frame;
+        const age = elapsed / star.life;
+        const alpha = (1 - age ** 1.42) * (.52 + .48 * Math.sin(star.phase + elapsed * .62) ** 2);
+        if (alpha < .026) continue;
+        const time = elapsed * DT;
+        const point = this.field.project(star.x + star.vx * time, star.y + star.vy * time,
+          star.z - time * .012);
+        const x = point.x * width, y = point.y * height;
+        if (x < -20 || y < -20 || x > width + 20 || y > height + 20) continue;
+        const size = star.size * density * (.72 + .28 * (1 - age));
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(this.sparkleTextures[star.shade], x - size / 2, y - size / 2, size, size);
       }
 
       const lit = active.has(trail);
-      if (!lit && headAge > 11) continue;
-      const opacity = lit ? 1 : clamp(1 - headAge / 12);
-      const radius = (9.5 + .8 * Math.sin(this.frame * 1.37)) * density;
-      const { x, y } = head;
-      const halo = ctx.createRadialGradient(x, y, 0, x, y, radius);
-      halo.addColorStop(0, '#fffffb');
-      halo.addColorStop(.23, '#ffe6a0');
-      halo.addColorStop(.57, '#ecaa435d');
-      halo.addColorStop(1, '#ffc76b00');
-      ctx.globalAlpha = opacity;
-      ctx.fillStyle = halo;
-      ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-      ctx.fillStyle = '#fffdf7';
-      ctx.beginPath();
-      ctx.arc(x, y, 1.65 * density, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
+      const headAge = this.frame - trail.frame;
+      if (!lit && headAge > 9) continue;
+      const screen = this.field.project(trail.x, trail.y, .085);
+      const x = screen.x * width, y = screen.y * height;
+      const size = (11.8 + Math.sin(this.frame * .96) * 2.4) * density;
+      ctx.globalAlpha = lit ? 1 : clamp(1 - headAge / 10);
+      ctx.drawImage(this.sparkleTextures[2], x - size / 2, y - size / 2, size, size);
     }
+    ctx.globalAlpha = 1;
   }
 
   step() {
@@ -560,11 +564,11 @@ export class World {
       this.onSound?.('spark', .38);
     }
     for (const trail of this.lightTrails) {
-      trail.points = trail.points.filter((point, index) => this.frame - point.frame < SPARK_TRAIL_FRAMES || index === trail.points.length - 1);
+      trail.stars = trail.stars.filter(star => this.frame - star.frame < star.life);
     }
     const lit = new Set(this.sparklers.values());
     this.lightTrails = this.lightTrails.filter(trail => lit.has(trail)
-      || this.frame - trail.points.at(-1).frame < SPARK_TRAIL_FRAMES);
+      || trail.stars.length || this.frame - trail.frame <= 9);
     for (const p of this.dust) {
       p.x += p.vx * DT;
       p.y += p.vy * DT;

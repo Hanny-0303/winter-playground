@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#dfe8ed">
   <title>雪地互动世界</title>
   <link rel="icon" href="./snow.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=23">
+  <link rel="stylesheet" href="./style.css?v=24">
 </head>
 <body>
   <main>
@@ -60,7 +60,7 @@
         <div class="sliders">
           <label>笔宽 <input id="brush-width" type="range" min="50" max="220" value="100"><output for="brush-width">100%</output></label>
         </div>
-        <label class="line-assist"><input type="checkbox" data-line-assist checked> 直线辅助</label>
+        <label class="line-assist"><input type="checkbox" data-line-assist="draw" checked> 直线辅助</label>
         <p data-hint="draw"></p>
       </section>
       <section class="glass panel" data-panel="stamp" id="panel-stamp" aria-label="雪地印章" hidden>
@@ -86,7 +86,7 @@
         <p data-hint="snow"></p>
       </section>
       <section class="glass panel" data-panel="magic" id="panel-magic" aria-label="仙女棒" hidden>
-        <label class="line-assist"><input type="checkbox" data-line-assist checked> 直线辅助</label>
+        <label class="line-assist"><input type="checkbox" data-line-assist="magic"> 直线辅助</label>
         <p data-hint="magic"></p>
       </section>
       <section class="glass panel" data-panel="light" id="panel-light" aria-label="环境光线" hidden>
@@ -158,6 +158,6 @@
     </div>
     <p class="glass error" id="render-error" role="alert" hidden>此设备暂时无法渲染雪地。请使用支持 WebGL 2 的浏览器重新打开。</p>
   </main>
-  <script type="module" src="./app.js?v=23"></script>
+  <script type="module" src="./app.js?v=24"></script>
 </body>
 </html>

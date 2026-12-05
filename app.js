@@ -1,14 +1,14 @@
-import { RoundedStroke } from './rounded-stroke.js?v=23';
-import { StraightStroke } from './straight-stroke.js?v=23';
-import { cropBounds, renderPostcard } from './postcard.js?v=23';
-import { SnowField, LIGHTS } from './snowfield.js?v=23';
-import { CameraTracking, DEFAULT_HAND_RANGE, handRange } from './gestures.js?v=23';
-import { HandInput, HandPreview } from './hand-input.js?v=23';
-import { STAMPS } from './stamps.js?v=23';
-import { Aim } from './aim.js?v=23';
-import { SnowSound } from './sound.js?v=23';
-import { World, STEP, SWEEP_RADIUS } from './world.js?v=23';
-import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=23';
+import { RoundedStroke } from './rounded-stroke.js?v=24';
+import { StraightStroke } from './straight-stroke.js?v=24';
+import { cropBounds, renderPostcard } from './postcard.js?v=24';
+import { SnowField, LIGHTS } from './snowfield.js?v=24';
+import { CameraTracking, DEFAULT_HAND_RANGE, handRange } from './gestures.js?v=24';
+import { HandInput, HandPreview } from './hand-input.js?v=24';
+import { STAMPS } from './stamps.js?v=24';
+import { Aim } from './aim.js?v=24';
+import { SnowSound } from './sound.js?v=24';
+import { World, STEP, SWEEP_RADIUS } from './world.js?v=24';
+import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=24';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('snow');
@@ -33,7 +33,7 @@ const lineGuides = new Map();
 const roundedPaths = new Map();
 const settledLines = new Map();
 let frozenCard = false;
-let assistEnabled = true;
+const assistEnabled = { draw: true, magic: false };
 let cardDrag = null;
 const playSound = (type, strength, id) => sound.play(type, strength, id);
 const preview = new HandPreview(byId('hand-video'), byId('hand-bones'));
@@ -44,7 +44,7 @@ const hints = {
   ball: ['在空雪地按住拖动抓雪，来回揉圆，松开放下。按住雪球可推滚。', '双手慢慢靠拢抓雪，反复合拢和分开揉大，张开双手向外分开便可放下。单手捏合可推滚。'],
   erase: ['按住并扫过笔迹或印章。', '在雪地上张开手掌横扫，使用任何工具时都可触发。'],
   snow: ['拖动滑块或在雪地拖动，调整雪势。', '在雪花工具里比 V，上下调雪量，左右调风向，移动快慢改变雪速。'],
-  magic: ['按住拖动仙女棒，在雪地上方画出光轨。', '捏合点亮仙女棒，挥动留下金色光轨，松开熄灭。']
+  magic: ['按住拖动仙女棒，在雪地上方画出光轨。', '捏合点亮仙女棒，挥动留下闪烁星屑，松开熄灭。']
 };
 
 let field, live, initialBounds;
@@ -144,9 +144,11 @@ function actionAt(t, id, point, options = {}) {
   const first = t === 'begin' && options.mode === 'draw' || t === 'attract' && !roundedPaths.has(id);
   if (first) {
     const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
-    const type = t === 'attract' ? 'attract' : 'move';
-    roundedPaths.set(id, { geometry: new RoundedStroke(point, aspect), type, updated: performance.now() });
-    if (assistEnabled) lineGuides.set(id, new StraightStroke(point, aspect));
+    const tool = t === 'attract' ? 'magic' : 'draw';
+    const type = tool === 'magic' ? 'attract' : 'move';
+    const geometry = new RoundedStroke(point, aspect, tool === 'magic' ? .17 : .57);
+    roundedPaths.set(id, { geometry, type, updated: performance.now() });
+    if (assistEnabled[tool]) lineGuides.set(id, new StraightStroke(point, aspect));
     settledLines.delete(id);
     emitPoint(t, id, point, options);
     return;
@@ -195,7 +197,7 @@ function tick(time) {
     spareTime = 0;
   } else if (!playback?.paused && !playback?.finished) {
     for (const [id, path] of roundedPaths) {
-      if (time - path.updated > 52) flushRounded(id, path);
+      if (time - path.updated > (path.type === 'attract' ? 76 : 52)) flushRounded(id, path);
     }
     spareTime += elapsed;
     while (spareTime >= STEP) {
@@ -251,8 +253,7 @@ function connect() {
   for (const toggle of switches) {
     toggle.addEventListener('change', () => {
       endInputs();
-      assistEnabled = toggle.checked;
-      for (const other of switches) other.checked = assistEnabled;
+      assistEnabled[toggle.dataset.lineAssist] = toggle.checked;
     });
   }
   freezeButton.addEventListener('click', freezeLight);
@@ -457,7 +458,7 @@ function selectWorks(type, redraw = true) {
 
 function syncFreezeButton() {
   freezeButton.hidden = mode !== 'magic' || !!playback || !errorMessage.hidden
-    || (panel !== null && panel !== 'magic') || !live.lightTrails.some(trail => trail.points.length > 1);
+    || (panel !== null && panel !== 'magic') || !live.lightTrails.some(trail => trail.stars.length > 0);
 }
 
 function freezeLight() {
