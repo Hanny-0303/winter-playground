@@ -4,9 +4,9 @@ const length = v => Math.hypot(v.x, v.y);
 const dot = (a, b) => a.x * b.x + a.y * b.y;
 const cross = (a, b) => a.x * b.y - a.y * b.x;
 
-function tangent(adjacent, chord) {
+function tangent(adjacent, chord, corner) {
   const size = length(adjacent), span = length(chord);
-  if (size < .001 || dot(adjacent, chord) / (size * span) < .57) return chord;
+  if (size < .001 || dot(adjacent, chord) / (size * span) < corner) return chord;
   const x = chord.x / span + adjacent.x / size;
   const y = chord.y / span + adjacent.y / size;
   const unit = Math.hypot(x, y);
@@ -15,7 +15,8 @@ function tangent(adjacent, chord) {
 }
 
 export class RoundedStroke {
-  constructor(first, aspect) {
+  constructor(first, aspect, corner = .57) {
+    this.corner = corner;
     this.scaleX = Math.max(1, aspect);
     this.scaleY = Math.max(1, 1 / aspect);
     this.current = this.screen(first);
@@ -53,8 +54,8 @@ export class RoundedStroke {
 
     const chord = vector(start, end);
     const span = length(chord);
-    const from = tangent(vector(prior, start), chord);
-    const to = next ? tangent(vector(end, next), chord) : chord;
+    const from = tangent(vector(prior, start), chord, this.corner);
+    const to = next ? tangent(vector(end, next), chord, this.corner) : chord;
     const bend = (Math.abs(cross(chord, from)) + Math.abs(cross(chord, to))) / span;
     if (bend < .0010) return [this.output(end)];
 
