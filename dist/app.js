@@ -1,14 +1,14 @@
-import { RoundedStroke } from './rounded-stroke.js?v=20';
-import { StraightStroke } from './straight-stroke.js?v=20';
-import { cropBounds, renderPostcard } from './postcard.js?v=20';
-import { SnowField, LIGHTS } from './snowfield.js?v=20';
-import { CameraTracking, DEFAULT_HAND_RANGE, handRange } from './gestures.js?v=20';
-import { HandInput, HandPreview } from './hand-input.js?v=20';
-import { STAMPS } from './stamps.js?v=20';
-import { Aim } from './aim.js?v=20';
-import { SnowSound } from './sound.js?v=20';
-import { World, STEP, SWEEP_RADIUS } from './world.js?v=20';
-import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=20';
+import { RoundedStroke } from './rounded-stroke.js?v=23';
+import { StraightStroke } from './straight-stroke.js?v=23';
+import { cropBounds, renderPostcard } from './postcard.js?v=23';
+import { SnowField, LIGHTS } from './snowfield.js?v=23';
+import { CameraTracking, DEFAULT_HAND_RANGE, handRange } from './gestures.js?v=23';
+import { HandInput, HandPreview } from './hand-input.js?v=23';
+import { STAMPS } from './stamps.js?v=23';
+import { Aim } from './aim.js?v=23';
+import { SnowSound } from './sound.js?v=23';
+import { World, STEP, SWEEP_RADIUS } from './world.js?v=23';
+import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=23';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('snow');
