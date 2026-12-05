@@ -1,5 +1,5 @@
-import { CARDS, renderPostcard } from './postcard.js?v=24';
-import { STEP } from './world.js?v=24';
+import { CARDS, renderPostcard } from './postcard.js?v=25';
+import { STEP } from './world.js?v=25';
 
 const KEY = 'winter-playground-recording-v2';
 const VIDEO_TYPES = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
