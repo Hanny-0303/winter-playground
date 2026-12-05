@@ -1,10 +1,15 @@
-import { LIGHTS, mix } from './snowfield.js?v=20';
-import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=20';
+import { LIGHTS, mix } from './snowfield.js?v=23';
+import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=23';
 
 export const STEP = 1000 / 30;
 export const SWEEP_RADIUS = .112;
 const SPARK_TRAIL_FRAMES = 108;
-const SPARK_SPACING = .044;
+const SPARK_SPACING = .022;
+const SPARK_STYLES = [
+  { min: .39, spread: .47, color: '255,197,96', core: '255,232,170' },
+  { min: .91, spread: .63, color: '255,191,72', core: '255,243,199' },
+  { min: 1.65, spread: 1.20, color: '255,209,112', core: '255,250,219' }
+];
 const DT = STEP / 1000;
 const MAX_BALLS = 16;
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
@@ -461,24 +466,28 @@ export class World {
     stroke.points.push({ x, y, distance: stroke.distance, frame: this.frame });
     const first = SPARK_SPACING - stroke.unfinishedSparks;
     stroke.unfinishedSparks = (stroke.unfinishedSparks + delta) % SPARK_SPACING;
-    const count = Math.min(12, 1 + Math.floor((delta - first) / SPARK_SPACING));
+    const expected = 1 + Math.floor((delta - first) / SPARK_SPACING);
+    const count = Math.min(34, expected);
+    const stride = expected > count ? (delta - first) / (count - 1) : SPARK_SPACING;
     for (let i = 0; i < count; i++) {
-      const t = (first + i * SPARK_SPACING) / delta;
+      const t = (first + i * stride) / delta;
       this.spark({ x: mix(from.x, x, t), y: mix(from.y, y, t) });
     }
     this.onSound?.('spark', clamp(.49 + delta * 2));
   }
 
   spark(point) {
-    if (this.dust.length > 640) return;
+    if (this.dust.length >= 640) return;
+    const chance = this.random();
+    const shade = chance < .64 ? 0 : chance < .92 ? 1 : 2;
+    const style = SPARK_STYLES[shade];
     const angle = this.random() * Math.PI * 2;
-    const speed = .11 + this.random() ** 2 * .73;
-    const bright = this.random() < .27;
-    const life = (bright ? .50 : .32) + this.random() * .65;
+    const speed = .14 + this.random() ** 1.5 * .79;
+    const life = .36 + this.random() * .69 + (shade === 0 ? .06 : 0);
     this.dust.push({
       x: point.x, y: point.y, z: .085, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-      vz: this.random() * .59 - .14, size: (bright ? 1.10 : .44) + this.random() * .57, life, total: life,
-      shade: bright ? 1 : 0, kind: 'spark'
+      vz: this.random() * .64 - .17, size: style.min + this.random() * style.spread, life, total: life,
+      shade, angle, kind: 'spark'
     });
   }
 
@@ -546,7 +555,8 @@ export class World {
     this.stepWeather();
     this.developSnow();
     for (const point of this.sparklers.values()) {
-      if (this.frame % 2 === 0) this.spark(point);
+      this.spark(point);
+      if (this.frame % 3 === 0) this.spark(point);
       this.onSound?.('spark', .38);
     }
     for (const trail of this.lightTrails) {
@@ -567,6 +577,54 @@ export class World {
     this.dust = this.dust.filter(p => p.life > 0 && (p.z >= 0 || p.kind === 'spark'));
   }
 
+  drawSpark(ctx, field, p, x, y, width, height, density) {
+    const age = p.life / p.total;
+    const alpha = age ** .62;
+    const radius = p.size * density * (.68 + .32 * age);
+    const { color, core } = SPARK_STYLES[p.shade];
+
+    if (p.shade > 0) {
+      const glowRadius = radius * (p.shade === 2 ? 3.6 : 2.6);
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, glowRadius);
+      glow.addColorStop(0, 'rgba(' + core + ',' + alpha + ')');
+      glow.addColorStop(.33, 'rgba(' + color + ',' + alpha * .62 + ')');
+      glow.addColorStop(1, 'rgba(' + color + ',0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(x - glowRadius, y - glowRadius, glowRadius * 2, glowRadius * 2);
+
+      const tail = p.shade === 2 ? .079 : .046;
+      const start = field.project(p.x - p.vx * tail, p.y - p.vy * tail, p.z - p.vz * tail);
+      ctx.strokeStyle = 'rgba(' + color + ',' + alpha * .60 + ')';
+      ctx.lineWidth = Math.max(.60, radius * .46);
+      ctx.beginPath();
+      ctx.moveTo(start.x * width, start.y * height);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+
+    if (p.shade === 2 && age > .39) {
+      const dx = Math.cos(p.angle), dy = Math.sin(p.angle);
+      ctx.strokeStyle = 'rgba(' + core + ',' + alpha * .93 + ')';
+      ctx.lineWidth = Math.max(.60, radius * .32);
+      ctx.beginPath();
+      ctx.moveTo(x - dx * radius * 2.0, y - dy * radius * 2.0);
+      ctx.lineTo(x + dx * radius * 2.0, y + dy * radius * 2.0);
+      ctx.moveTo(x + dy * radius * 1.4, y - dx * radius * 1.4);
+      ctx.lineTo(x - dy * radius * 1.4, y + dx * radius * 1.4);
+      ctx.stroke();
+    }
+
+    const dotRadius = Math.max(.40 * density, radius * (p.shade === 0 ? 1 : .54));
+    ctx.fillStyle = 'rgba(167,96,25,' + alpha * .48 + ')';
+    ctx.beginPath();
+    ctx.arc(x, y, dotRadius + .36 * density, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(' + (p.shade === 0 ? color : core) + ',' + alpha + ')';
+    ctx.beginPath();
+    ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   drawOverlay() {
     const { overlay, context: ctx, field } = this;
     const { width, height, clientWidth } = field.canvas;
@@ -580,27 +638,24 @@ export class World {
     const light = this.field.illumination ?? LIGHTS.sun;
     const snowColor = light.sun.map((component, index) =>
       Math.round((component * .77 + light.sky[index] * .23) * 255)).join(',');
-    const palette = ['235,153,48', '255,211,110'];
-    const dots = (p, alpha, glow) => {
+    const dots = (p, alpha) => {
       const screen = field.project(p.x, p.y, p.z);
       const x = screen.x * width, y = screen.y * height;
       if (x < -16 || y < -16 || x > width + 16 || y > height + 16) return;
+      if (p.kind === 'spark') {
+        this.drawSpark(ctx, field, p, x, y, width, height, density);
+        return;
+      }
       const r = p.size * density;
-      const rgb = glow ? palette[p.shade] : snowColor;
-      if (glow || p.z > .96 && p.mass < .44) {
-        const radius = r * (glow ? 3.5 : 1.42);
+      const rgb = snowColor;
+      if (p.z > .96 && p.mass < .44) {
+        const radius = r * 1.42;
         const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
         gradient.addColorStop(0, 'rgba(' + rgb + ',' + alpha + ')');
-        gradient.addColorStop(.32, 'rgba(' + rgb + ',' + alpha * (glow ? .66 : .49) + ')');
+        gradient.addColorStop(.32, 'rgba(' + rgb + ',' + alpha * .49 + ')');
         gradient.addColorStop(1, 'rgba(' + rgb + ',0)');
         ctx.fillStyle = gradient;
         ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-        if (glow) {
-          ctx.fillStyle = 'rgba(255,253,239,' + alpha + ')';
-          ctx.beginPath();
-          ctx.arc(x, y, Math.max(.7, r * .52), 0, Math.PI * 2);
-          ctx.fill();
-        }
       } else {
         ctx.fillStyle = 'rgba(' + rgb + ',' + alpha + ')';
         if (p.mass !== undefined && r > 1.1) {
@@ -626,27 +681,9 @@ export class World {
         }
         ctx.shadowBlur = 0;
       }
-      if (p.kind !== 'spark') return;
-      if (p.shade === 1 && alpha > .34) {
-        ctx.strokeStyle = 'rgba(255,208,116,' + alpha * .65 + ')';
-        ctx.lineWidth = Math.max(.55, density * .59);
-        ctx.beginPath();
-        ctx.moveTo(x - r * 1.8, y);
-        ctx.lineTo(x + r * 1.8, y);
-        ctx.moveTo(x, y - r * 1.6);
-        ctx.lineTo(x, y + r * 1.6);
-        ctx.stroke();
-      }
-      const trail = field.project(p.x - p.vx * .068, p.y - p.vy * .068, p.z - p.vz * .068);
-      ctx.strokeStyle = 'rgba(' + rgb + ',' + alpha * .43 + ')';
-      ctx.lineWidth = r * .65;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(trail.x * width, trail.y * height);
-      ctx.stroke();
     };
-    for (const p of this.flakes) dots(p, (.54 + p.mass * .42) * clamp(p.z * 13), false);
-    for (const p of this.dust) dots(p, p.kind === 'dust' ? clamp(p.life * 2.9) : clamp(p.life / p.total), p.kind === 'spark');
+    for (const p of this.flakes) dots(p, (.54 + p.mass * .42) * clamp(p.z * 13));
+    for (const p of this.dust) dots(p, clamp(p.life * 2.9));
     this.drawSparkler(ctx, width, height, density);
   }
 }
