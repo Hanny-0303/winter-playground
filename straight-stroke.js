@@ -38,7 +38,8 @@ export class StraightStroke {
         this.axis = null;
       } else {
         const bend = Math.abs(across) / band;
-        const strength = .96 - bend * bend * .54;
+        const fade = clamp((1 - bend) / .30);
+        const strength = (.96 - bend * bend * .54) * fade * fade * (3 - 2 * fade);
         const smallBacktrack = Math.min(.0025, Math.max(0, this.progress - along));
         this.progress = Math.max(along, this.progress - .0025);
         adjusted = {

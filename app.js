@@ -1,13 +1,14 @@
-import { StraightStroke } from './straight-stroke.js?v=18';
-import { cropBounds, renderPostcard } from './postcard.js?v=18';
-import { SnowField, LIGHTS } from './snowfield.js?v=18';
-import { CameraTracking, DEFAULT_HAND_RANGE, handRange } from './gestures.js?v=18';
-import { HandInput, HandPreview } from './hand-input.js?v=18';
-import { STAMPS } from './stamps.js?v=18';
-import { Aim } from './aim.js?v=18';
-import { SnowSound } from './sound.js?v=18';
-import { World, STEP, SWEEP_RADIUS } from './world.js?v=18';
-import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=18';
+import { RoundedStroke } from './rounded-stroke.js?v=20';
+import { StraightStroke } from './straight-stroke.js?v=20';
+import { cropBounds, renderPostcard } from './postcard.js?v=20';
+import { SnowField, LIGHTS } from './snowfield.js?v=20';
+import { CameraTracking, DEFAULT_HAND_RANGE, handRange } from './gestures.js?v=20';
+import { HandInput, HandPreview } from './hand-input.js?v=20';
+import { STAMPS } from './stamps.js?v=20';
+import { Aim } from './aim.js?v=20';
+import { SnowSound } from './sound.js?v=20';
+import { World, STEP, SWEEP_RADIUS } from './world.js?v=20';
+import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=20';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('snow');
@@ -29,6 +30,7 @@ const cardSource = document.createElement('canvas');
 const cardPreview = byId('card-preview');
 const cardCrop = { x: .5, y: .5 };
 const lineGuides = new Map();
+const roundedPaths = new Map();
 const settledLines = new Map();
 let frozenCard = false;
 let assistEnabled = true;
@@ -127,22 +129,50 @@ function issue(command) {
   syncHistory();
 }
 
+function emitPoint(t, id, point, options = {}) {
+  const world = field.point(point.x, point.y);
+  issue({ t, id, x: round(world.x), y: round(world.y), ...options });
+}
+
 function actionAt(t, id, point, options = {}) {
   if (t === 'begin') {
     lineGuides.delete(id);
     settledLines.delete(id);
+    roundedPaths.delete(id);
   }
-  if (assistEnabled && (t === 'begin' && options.mode === 'draw' || t === 'attract' && !lineGuides.has(id))) {
-    lineGuides.set(id, new StraightStroke(point, canvas.clientWidth / Math.max(1, canvas.clientHeight)));
+
+  const first = t === 'begin' && options.mode === 'draw' || t === 'attract' && !roundedPaths.has(id);
+  if (first) {
+    const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    const type = t === 'attract' ? 'attract' : 'move';
+    roundedPaths.set(id, { geometry: new RoundedStroke(point, aspect), type, updated: performance.now() });
+    if (assistEnabled) lineGuides.set(id, new StraightStroke(point, aspect));
     settledLines.delete(id);
+    emitPoint(t, id, point, options);
+    return;
   }
+
   const guide = lineGuides.get(id);
-  const adjusted = guide ? guide.follow(point) : point;
-  const world = field.point(adjusted.x, adjusted.y);
-  issue({ t, id, x: round(world.x), y: round(world.y), ...options });
+  const path = roundedPaths.get(id);
+  if (path && t === path.type) {
+    const points = path.geometry.push(guide ? guide.follow(point) : point);
+    if (points) {
+      path.updated = performance.now();
+      for (const sample of points) emitPoint(t, id, sample);
+    }
+    return;
+  }
+  emitPoint(t, id, point, options);
+}
+
+function flushRounded(id, path) {
+  for (const point of path.geometry.flush()) emitPoint(path.type, id, point);
 }
 
 function finishLine(type, id) {
+  const path = roundedPaths.get(id);
+  if (path) flushRounded(id, path);
+  roundedPaths.delete(id);
   const guide = lineGuides.get(id);
   if (guide && id !== 'mouse') settledLines.set(id, { guide, until: performance.now() + 125 });
   lineGuides.delete(id);
@@ -164,6 +194,9 @@ function tick(time) {
   if (document.hidden || !errorMessage.hidden) {
     spareTime = 0;
   } else if (!playback?.paused && !playback?.finished) {
+    for (const [id, path] of roundedPaths) {
+      if (time - path.updated > 52) flushRounded(id, path);
+    }
     spareTime += elapsed;
     while (spareTime >= STEP) {
       spareTime -= STEP;
@@ -703,6 +736,7 @@ function endInputs() {
   handCursors = [];
   endPointer();
   lineGuides.clear();
+  roundedPaths.clear();
   settledLines.clear();
   updateAim();
 }

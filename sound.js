@@ -1,8 +1,14 @@
-const CHORDS = [
-  [45, 57, 64, 72, 71, 69], [41, 53, 60, 69, 67, 64],
-  [48, 55, 64, 67, 74, 72], [43, 55, 62, 71, 69, 67],
-  [45, 57, 64, 76, 72, 69], [41, 53, 60, 72, 69, 65],
-  [50, 57, 65, 69, 72, 74], [43, 55, 62, 71, 67, 64]
+const MUSIC_BAR = 2420;
+const MUSIC_GAIN = .28;
+const MUSIC = [
+  { harmony: [60, 67, 72], tune: [76, 79, 81, 79, 76] },
+  { harmony: [65, 69, 72], tune: [77, 81, 84, 81, 79] },
+  { harmony: [60, 64, 67], tune: [76, 79, 84, 83, 79] },
+  { harmony: [62, 67, 71], tune: [74, 79, 83, 81, 79] },
+  { harmony: [64, 67, 72], tune: [84, 81, 79, 76, 79] },
+  { harmony: [65, 69, 72], tune: [81, 84, 86, 84, 81] },
+  { harmony: [62, 67, 71], tune: [79, 77, 76, 74, 77] },
+  { harmony: [60, 67, 72], tune: [76, 79, 84, null, 79] }
 ];
 const ACTIONS = {
   draw: { hz: 2500, width: 840, gain: .16, hold: 52 },
@@ -44,7 +50,7 @@ export class SnowSound {
     this.fx.gain.value = this.effects ? .87 : 0;
     this.fx.connect(this.master);
     this.bed = ctx.createGain();
-    this.bed.gain.value = this.music ? .35 : 0;
+    this.bed.gain.value = this.music ? MUSIC_GAIN : 0;
     this.bed.connect(this.master);
     this.noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 4), ctx.sampleRate);
     const data = this.noise.getChannelData(0);
@@ -131,38 +137,46 @@ export class SnowSound {
       clearInterval(this.timer);
       this.timer = null;
     }
-    if (this.bed) this.bed.gain.setTargetAtTime(value ? .35 : 0, this.context.currentTime, .12);
+    if (this.bed) this.bed.gain.setTargetAtTime(value ? MUSIC_GAIN : 0, this.context.currentTime, .12);
   }
 
   startMusic() {
     if (!this.music || this.timer) return;
     this.chord();
-    this.timer = setInterval(() => this.chord(), 3440);
+    this.timer = setInterval(() => this.chord(), MUSIC_BAR);
   }
 
   chord() {
     if (!this.music || document.hidden || this.context.state !== 'running') return;
-    const notes = CHORDS[this.beat++ % CHORDS.length];
-    for (const [index, midi] of notes.entries()) {
-      const ctx = this.context;
-      const start = ctx.currentTime + [0, .24, .57, 1.13, 1.88, 2.66][index];
-      const sustain = index < 2 ? 3.55 : 2.23;
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(.0001, start);
-      gain.gain.exponentialRampToValueAtTime(index < 2 ? .14 : .19, start + .026);
-      gain.gain.exponentialRampToValueAtTime(index < 2 ? .043 : .032, start + .32);
-      gain.gain.exponentialRampToValueAtTime(.0001, start + sustain);
-      for (const [ratio, amplitude] of [[1, 1], [2, .14], [3.003, .036]]) {
-        const oscillator = ctx.createOscillator();
-        const partial = ctx.createGain();
-        oscillator.frequency.value = 440 * 2 ** ((midi - 69) / 12) * ratio;
-        partial.gain.value = amplitude;
-        oscillator.connect(partial).connect(gain);
-        oscillator.start(start);
-        oscillator.stop(start + sustain + .03);
-      }
-      gain.connect(this.bed);
+    const { harmony, tune } = MUSIC[this.beat++ % MUSIC.length];
+    const now = this.context.currentTime;
+    harmony.forEach((midi, i) => {
+      this.note(midi, now + i * .20, 1.62, .052, false);
+    });
+    tune.forEach((midi, i) => {
+      if (midi) this.note(midi, now + [.12, .43, .73, 1.31, 1.90][i],
+        i === 2 ? 1.12 : .92, i === 0 || i === 3 ? .105 : .080, true);
+    });
+  }
+
+  note(midi, start, sustain, volume, bright) {
+    const ctx = this.context;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(.0001, start);
+    gain.gain.exponentialRampToValueAtTime(volume, start + (bright ? .012 : .027));
+    gain.gain.exponentialRampToValueAtTime(volume * .34, start + .112);
+    gain.gain.exponentialRampToValueAtTime(.0001, start + sustain);
+    const partials = bright ? [[1, 1], [2, .16], [3.01, .048]] : [[1, 1], [2, .085]];
+    for (const [ratio, amplitude] of partials) {
+      const oscillator = ctx.createOscillator();
+      const partial = ctx.createGain();
+      oscillator.frequency.value = 440 * 2 ** ((midi - 69) / 12) * ratio;
+      partial.gain.value = amplitude;
+      oscillator.connect(partial).connect(gain);
+      oscillator.start(start);
+      oscillator.stop(start + sustain + .02);
     }
+    gain.connect(this.bed);
   }
 
   voice(kind) {
