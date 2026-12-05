@@ -1,6 +1,6 @@
-import { makeSparkleTextures } from './sparkle-texture.js?v=24';
-import { LIGHTS, mix } from './snowfield.js?v=24';
-import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=24';
+import { makeSparkleTextures } from './sparkle-texture.js?v=25';
+import { LIGHTS, mix } from './snowfield.js?v=25';
+import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=25';
 
 export const STEP = 1000 / 30;
 export const SWEEP_RADIUS = .112;

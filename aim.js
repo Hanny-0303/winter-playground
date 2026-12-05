@@ -1,4 +1,4 @@
-import { STAMPS, STAMP_RADIUS } from './stamps.js?v=24';
+import { STAMPS, STAMP_RADIUS } from './stamps.js?v=25';
 
 const SIZE = 96;
 
