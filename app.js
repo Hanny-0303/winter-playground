@@ -1,14 +1,14 @@
-import { RoundedStroke } from './rounded-stroke.js?v=25';
-import { HandStraightStroke, StraightStroke } from './straight-stroke.js?v=25';
-import { cropBounds, renderPostcard } from './postcard.js?v=25';
-import { SnowField, LIGHTS } from './snowfield.js?v=25';
-import { CameraTracking, DEFAULT_HAND_RANGE, handRange } from './gestures.js?v=25';
-import { HandInput, HandPreview } from './hand-input.js?v=25';
-import { STAMPS } from './stamps.js?v=25';
-import { Aim } from './aim.js?v=25';
-import { SnowSound } from './sound.js?v=25';
-import { World, STEP, SWEEP_RADIUS } from './world.js?v=25';
-import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=25';
+import { RoundedStroke } from './rounded-stroke.js?v=28';
+import { HandStraightStroke, StraightStroke } from './straight-stroke.js?v=28';
+import { cropBounds, renderPostcard } from './postcard.js?v=28';
+import { SnowField, LIGHTS } from './snowfield.js?v=28';
+import { CameraTracking, DEFAULT_HAND_RANGE, handRange } from './gestures.js?v=28';
+import { HandInput, HandPreview } from './hand-input.js?v=28';
+import { STAMPS } from './stamps.js?v=28';
+import { Aim } from './aim.js?v=28';
+import { SnowSound } from './sound.js?v=28';
+import { World, STEP, SWEEP_RADIUS } from './world.js?v=28';
+import { clockLabel, composite, today, loadRecording, saveRecording, saveImage, VideoExport } from './recordings.js?v=28';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('snow');
@@ -37,6 +37,8 @@ const assistEnabled = { draw: true, magic: false };
 let cardDrag = null;
 const playSound = (type, strength, id) => sound.play(type, strength, id);
 const preview = new HandPreview(byId('hand-video'), byId('hand-bones'));
+
+const TOOL_KEYS = { 1: 'draw', 2: 'stamp', 3: 'ball', 4: 'erase', 5: 'snow', 6: 'magic', 7: 'light' };
 
 const hints = {
   draw: ['按住并拖动，在雪上写字。', '捏合落笔，松开抬笔。一只或两只手都可直接写。'],
@@ -326,7 +328,7 @@ function connect() {
       live.drawOverlay();
     }
     saveImage(field, effects, theme, byId('card-date').checked,
-      () => say('保存图片失败，请重试。'), cardCrop, snapshot);
+      () => say('保存图片失败，请重试。'), cardCrop, snapshot, () => say('已保存到下载文件夹'));
   });
   byId('record').addEventListener('click', toggleRecording);
   byId('record-indicator').addEventListener('click', toggleRecording);
@@ -364,6 +366,12 @@ function connect() {
     if (event.key === 'Escape') {
       if (playback) endPlayback();
       else setPanel(null);
+    }
+    const typing = event.target.closest?.('input, select, textarea, [contenteditable]');
+    const shortcut = TOOL_KEYS[event.key];
+    if (shortcut && !typing && !playback && !event.metaKey && !event.ctrlKey && !event.altKey
+        && errorMessage.hidden && !event.repeat) {
+      selectTool(shortcut);
     }
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && !playback) {
       event.preventDefault();
@@ -408,6 +416,14 @@ function connect() {
     }
   });
 
+  try {
+    if (!localStorage.getItem('winter-playground-welcomed')) {
+      localStorage.setItem('winter-playground-welcomed', '1');
+      setTimeout(() => say('按住雪地写字，按 1–7 切换工具', 6000), 700);
+    }
+  } catch {
+    // Storage may be blocked; the hint simply shows every visit then.
+  }
   for (const name of ['replay', 'video']) byId(name).disabled = !latest;
   if (latest) byId('record-label').textContent = '最近一次录制 ' + clockLabel(latest.end);
   setPanel(null);

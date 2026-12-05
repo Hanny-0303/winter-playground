@@ -1,6 +1,6 @@
-import { makeSparkleTextures } from './sparkle-texture.js?v=25';
-import { LIGHTS, mix } from './snowfield.js?v=25';
-import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=25';
+import { makeSparkleTextures, TINT_COLORS } from './sparkle-texture.js?v=28';
+import { LIGHTS, mix } from './snowfield.js?v=28';
+import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=28';
 
 export const STEP = 1000 / 30;
 export const SWEEP_RADIUS = .112;
@@ -8,10 +8,14 @@ const SPARK_TRAIL_FRAMES = 108;
 const GLITTER_SPACING = .0068;
 const SPARK_SPACING = .022;
 const SPARK_STYLES = [
-  { min: .39, spread: .47, color: '255,197,96', core: '255,232,170' },
-  { min: .91, spread: .63, color: '255,191,72', core: '255,243,199' },
-  { min: 1.65, spread: 1.20, color: '255,209,112', core: '255,250,219' }
+  { min: .39, spread: .47, color: '255,197,96', core: '255,232,170', rim: '167,96,25' },
+  { min: .91, spread: .63, color: '255,191,72', core: '255,243,199', rim: '167,96,25' },
+  { min: 1.65, spread: 1.20, color: '255,209,112', core: '255,250,219', rim: '167,96,25' }
 ];
+// The light trail drifts gold, rose, lilac, ice and back as the wand travels.
+const TINT_ORDER = [0, 1, 2, 3, 2, 1];
+const TINT_LENGTH = .62;
+const TINTED = TINT_COLORS.map(tint => tint ? SPARK_STYLES.map(style => ({ ...style, ...tint })) : SPARK_STYLES);
 const DT = STEP / 1000;
 const MAX_BALLS = 16;
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
@@ -97,9 +101,12 @@ export class World {
       case 'attract':
         this.waveSparkler(id, point);
         break;
-      case 'release':
+      case 'release': {
+        const trail = this.sparklers.get(id);
+        if (trail) this.burst(trail);
         this.sparklers.delete(id);
         break;
+      }
       case 'undo':
         this.undo();
         break;
@@ -447,11 +454,15 @@ export class World {
     }
   }
 
+  tintAt(travel = 0, jitter = 0) {
+    return TINT_ORDER[Math.floor(travel / TINT_LENGTH + jitter) % TINT_ORDER.length];
+  }
+
   waveSparkler(id, point) {
     if (!this.magic) return;
     let stroke = this.sparklers.get(id);
     if (!stroke) {
-      stroke = { ...point, frame: this.frame, stars: [], unfinishedSparks: 0, unfinishedGlitter: 0 };
+      stroke = { ...point, frame: this.frame, stars: [], unfinishedSparks: 0, unfinishedGlitter: 0, travel: 0 };
       this.sparklers.set(id, stroke);
       this.lightTrails.push(stroke);
       for (let i = 0; i < 7; i++) this.spark(point);
@@ -473,8 +484,10 @@ export class World {
     const stride = expected > count ? (delta - first) / (count - 1) : SPARK_SPACING;
     for (let i = 0; i < count; i++) {
       const t = (first + i * stride) / delta;
-      this.spark({ x: mix(from.x, x, t), y: mix(from.y, y, t) });
+      this.spark({ x: mix(from.x, x, t), y: mix(from.y, y, t) },
+        this.tintAt(stroke.travel + first + i * stride, this.random() * .7));
     }
+    stroke.travel += delta;
     this.onSound?.('spark', clamp(.49 + delta * 2));
   }
 
@@ -487,12 +500,13 @@ export class World {
       const offset = first + i * GLITTER_SPACING;
       const along = (offset + (this.random() - .5) * GLITTER_SPACING * .86) / distance;
       const x = mix(from.x, to.x, along), y = mix(from.y, to.y, along);
-      this.addGlitter(stroke, x, y, dx, dy, false);
-      if (this.random() > .28) this.addGlitter(stroke, x, y, dx, dy, true);
+      const travel = stroke.travel + offset;
+      this.addGlitter(stroke, x, y, dx, dy, false, travel);
+      if (this.random() > .28) this.addGlitter(stroke, x, y, dx, dy, true, travel);
     }
   }
 
-  addGlitter(stroke, x, y, dx, dy, outer) {
+  addGlitter(stroke, x, y, dx, dy, outer, travel) {
     const side = (this.random() - .5) * (outer ? .083 : .036);
     const chance = this.random();
     const shade = chance < .54 || outer ? 0 : chance < .90 ? 1 : 2;
@@ -502,11 +516,13 @@ export class World {
       x: x - dy * side, y: y + dx * side, vx: -dy * drift, vy: dx * drift,
       z: .085 + (this.random() - .5) * .023, frame: this.frame,
       life: SPARK_TRAIL_FRAMES * (.56 + this.random() * .44),
-      phase: this.random() * Math.PI * 2, size, shade
+      phase: this.random() * Math.PI * 2, size, shade,
+      tint: this.tintAt(travel, this.random() * .7),
+      rise: this.random() * .05
     });
   }
 
-  spark(point) {
+  spark(point, tint = 0) {
     if (this.dust.length >= 640) return;
     const chance = this.random();
     const shade = chance < .64 ? 0 : chance < .92 ? 1 : 2;
@@ -517,28 +533,65 @@ export class World {
     this.dust.push({
       x: point.x, y: point.y, z: .085, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
       vz: this.random() * .64 - .17, size: style.min + this.random() * style.spread, life, total: life,
-      shade, angle, kind: 'spark'
+      shade, angle, kind: 'spark', tint
+    });
+  }
+
+  // A small firework when the wand is let go: a bright flash and two shells of sparks that sag as they fall.
+  burst(point) {
+    const travel = point.travel ?? 0;
+    const count = Math.min(46, 28 + Math.floor(travel * 12));
+    const base = this.tintAt(travel);
+    const streak = { x: point.x, y: point.y, frame: this.frame, stars: [], burst: true };
+    this.lightTrails.push(streak);
+    const turn = this.random() * Math.PI * 2;
+    for (let i = 0; i < count && this.dust.length < 760; i++) {
+      const outer = i % 3 !== 0;
+      const angle = turn + i / count * Math.PI * 2 + (this.random() - .5) * .2;
+      const speed = (outer ? .96 : .52) * (.9 + this.random() * .2);
+      const life = (outer ? 1.0 : .78) + this.random() * .42;
+      const shade = i % 6 === 1 ? 2 : 1;
+      const style = SPARK_STYLES[shade];
+      this.dust.push({
+        x: point.x, y: point.y, z: .085,
+        vx: Math.cos(angle) * speed, vy: (this.random() - .5) * .14, vz: Math.sin(angle) * speed / .64 + .1,
+        size: style.min + this.random() * style.spread, life, total: life, shade, angle, kind: 'spark',
+        tint: outer ? base : 0, streak
+      });
+    }
+    this.onSound?.('spark', .9);
+  }
+
+  shed(p) {
+    const trail = p.streak;
+    if (trail.stars.length > 360) return;
+    trail.stars.push({
+      x: p.x, y: p.y, vx: 0, vy: 0, z: p.z, rise: 0, frame: this.frame, life: 22 + this.random() * 20,
+      phase: this.random() * Math.PI * 2, size: 1.7 + this.random() * 2.2, shade: 0, tint: p.tint
     });
   }
 
   drawSparkler(ctx, width, height, density) {
     if (!this.lightTrails.length) return;
     this.sparkleTextures ??= makeSparkleTextures();
+    const { stars: sprites, halo } = this.sparkleTextures;
     const active = new Set(this.sparklers.values());
     for (const trail of this.lightTrails) {
       for (const star of trail.stars) {
         const elapsed = this.frame - star.frame;
         const age = elapsed / star.life;
-        const alpha = (1 - age ** 1.42) * (.52 + .48 * Math.sin(star.phase + elapsed * .62) ** 2);
+        const twinkle = Math.sin(star.phase + elapsed * .62) ** 2;
+        const alpha = (1 - age ** 1.42) * (.52 + .48 * twinkle);
         if (alpha < .026) continue;
         const time = elapsed * DT;
         const point = this.field.project(star.x + star.vx * time, star.y + star.vy * time,
-          star.z - time * .012);
+          star.z + time * ((star.rise ?? 0) - .012));
         const x = point.x * width, y = point.y * height;
         if (x < -20 || y < -20 || x > width + 20 || y > height + 20) continue;
-        const size = star.size * density * (.72 + .28 * (1 - age));
+        const pulse = star.shade === 2 ? .8 + .4 * twinkle : 1;
+        const size = star.size * density * (.72 + .28 * (1 - age)) * pulse;
         ctx.globalAlpha = alpha;
-        ctx.drawImage(this.sparkleTextures[star.shade], x - size / 2, y - size / 2, size, size);
+        ctx.drawImage(sprites[(star.tint ?? 0) * 3 + star.shade], x - size / 2, y - size / 2, size, size);
       }
 
       const lit = active.has(trail);
@@ -546,9 +599,23 @@ export class World {
       if (!lit && headAge > 9) continue;
       const screen = this.field.project(trail.x, trail.y, .085);
       const x = screen.x * width, y = screen.y * height;
+      if (trail.burst) {
+        const fade = clamp(1 - headAge / 9);
+        const flash = (46 + headAge * 7) * density;
+        ctx.globalAlpha = fade * .9;
+        ctx.drawImage(halo, x - flash, y - flash, flash * 2, flash * 2);
+        const core = (24 - headAge) * density;
+        ctx.globalAlpha = fade;
+        ctx.drawImage(sprites[2], x - core / 2, y - core / 2, core, core);
+        continue;
+      }
+      const fade = lit ? 1 : clamp(1 - headAge / 10);
+      const aura = (40 + Math.sin(this.frame * .5) * 5) * density;
+      ctx.globalAlpha = fade * .9;
+      ctx.drawImage(halo, x - aura, y - aura, aura * 2, aura * 2);
       const size = (11.8 + Math.sin(this.frame * .96) * 2.4) * density;
-      ctx.globalAlpha = lit ? 1 : clamp(1 - headAge / 10);
-      ctx.drawImage(this.sparkleTextures[2], x - size / 2, y - size / 2, size, size);
+      ctx.globalAlpha = fade;
+      ctx.drawImage(sprites[this.tintAt(trail.travel) * 3 + 2], x - size / 2, y - size / 2, size, size);
     }
     ctx.globalAlpha = 1;
   }
@@ -559,8 +626,9 @@ export class World {
     this.stepWeather();
     this.developSnow();
     for (const point of this.sparklers.values()) {
-      this.spark(point);
-      if (this.frame % 3 === 0) this.spark(point);
+      const tint = this.tintAt(point.travel);
+      this.spark(point, tint);
+      if (this.frame % 3 === 0) this.spark(point, tint);
       this.onSound?.('spark', .38);
     }
     for (const trail of this.lightTrails) {
@@ -573,10 +641,12 @@ export class World {
       p.x += p.vx * DT;
       p.y += p.vy * DT;
       p.z += p.vz * DT;
+      if (p.streak) p.vz *= .966;
       p.vz -= (p.kind === 'dust' ? 1.15 : .92) * DT;
       p.vx *= p.kind === 'dust' ? .93 : .966;
       p.vy *= p.kind === 'dust' ? .93 : .966;
       p.life -= DT;
+      if (p.streak && this.frame % 2 === 0 && p.life > .2) this.shed(p);
     }
     this.dust = this.dust.filter(p => p.life > 0 && (p.z >= 0 || p.kind === 'spark'));
   }
@@ -585,7 +655,7 @@ export class World {
     const age = p.life / p.total;
     const alpha = age ** .62;
     const radius = p.size * density * (.68 + .32 * age);
-    const { color, core } = SPARK_STYLES[p.shade];
+    const { color, core, rim } = TINTED[p.tint ?? 0][p.shade];
 
     if (p.shade > 0) {
       const glowRadius = radius * (p.shade === 2 ? 3.6 : 2.6);
@@ -619,7 +689,7 @@ export class World {
     }
 
     const dotRadius = Math.max(.40 * density, radius * (p.shade === 0 ? 1 : .54));
-    ctx.fillStyle = 'rgba(167,96,25,' + alpha * .48 + ')';
+    ctx.fillStyle = 'rgba(' + rim + ',' + alpha * .48 + ')';
     ctx.beginPath();
     ctx.arc(x, y, dotRadius + .36 * density, 0, Math.PI * 2);
     ctx.fill();
