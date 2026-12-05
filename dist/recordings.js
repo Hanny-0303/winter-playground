@@ -1,5 +1,5 @@
-import { CARDS, renderPostcard } from './postcard.js?v=25';
-import { STEP } from './world.js?v=25';
+import { CARDS, renderPostcard } from './postcard.js?v=28';
+import { STEP } from './world.js?v=28';
 
 const KEY = 'winter-playground-recording-v2';
 const VIDEO_TYPES = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
@@ -57,12 +57,19 @@ export const today = () => {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('.');
 };
 
-export function saveImage(field, overlay, border, includeDate, onFailure, crop, snapshot) {
-  const snow = snapshot ?? document.createElement('canvas');
-  if (!snapshot) composite(snow, field, overlay);
-  let picture = snow;
+export function saveImage(field, overlay, border, includeDate, onFailure, crop, snapshot, onSuccess) {
   const stampDate = includeDate ? today() : null;
   const title = CARDS[border]?.title;
+  let snow = snapshot ?? document.createElement('canvas');
+  if (!snapshot) composite(snow, field, overlay);
+  else if (!title && stampDate) {
+    // Stamp the date on a copy. Drawing on the shared snapshot would keep it in later saves and card previews.
+    snow = document.createElement('canvas');
+    snow.width = snapshot.width;
+    snow.height = snapshot.height;
+    snow.getContext('2d').drawImage(snapshot, 0, 0);
+  }
+  let picture = snow;
   if (title) {
     picture = document.createElement('canvas');
     renderPostcard(picture, snow, border, stampDate, crop);
@@ -80,8 +87,10 @@ export function saveImage(field, overlay, border, includeDate, onFailure, crop, 
     ctx.fillText(stampDate, x, y);
   }
   picture.toBlob(blob => {
-    if (blob) download(blob, (title ?? '雪地作品') + '-' + today() + '.png');
-    else onFailure();
+    if (blob) {
+      download(blob, (title ?? '雪地作品') + '-' + today() + '.png');
+      onSuccess?.();
+    } else onFailure();
   }, 'image/png');
 }
 

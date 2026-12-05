@@ -220,3 +220,24 @@ progress { width: calc(100% - 12px); height: 6px; accent-color: #48758c; vertica
 #hand-cursors i[data-state="ready"]::after { opacity: 0 }
 #hand-cursors i[data-state="down"]::after { background: #f9ffec; box-shadow: 0 0 0 1px #245d75, 0 0 5px #faffdf }
 #hand-cursors i[data-state="lost"] { opacity: .37; border-style: dashed }
+
+/* v26 polish: motion, short screens, clearer states */
+@keyframes rise { from { opacity: 0; transform: translateY(8px) scale(.985) } }
+@keyframes pulse { 50% { opacity: .35; transform: scale(.78) } }
+.panel, .general-status, .freeze-light { animation: rise .18s ease-out }
+.indicator i { animation: pulse 1.3s ease-in-out infinite }
+.dock button { transition: background-color .15s, transform .12s }
+.dock button:hover:not(:disabled):not([aria-pressed="true"]):not([aria-expanded="true"]) { transform: translateY(-1px) }
+.dock button:active:not(:disabled) { transform: translateY(1px) }
+.sound-controls button, .camera-button { transition: opacity .15s, background-color .15s }
+.panel { max-height: calc(100vh - 120px); max-height: calc(100dvh - 120px); overflow-y: auto; overscroll-behavior: contain }
+@media (max-height: 520px) {
+  .controls { bottom: max(10px, env(safe-area-inset-bottom)); gap: 7px }
+  .panel { max-height: calc(100vh - 92px); max-height: calc(100dvh - 92px) }
+  #card-sample { padding-bottom: 6px }
+  #card-sample canvas { width: min(104px, 22vh) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel, .general-status, .freeze-light, .indicator i { animation: none }
+  .dock button { transition: none }
+}
