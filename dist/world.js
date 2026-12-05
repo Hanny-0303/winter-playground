@@ -1,9 +1,10 @@
-import { LIGHTS, mix } from './snowfield.js?v=18';
-import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=18';
+import { LIGHTS, mix } from './snowfield.js?v=20';
+import { STAMPS, STAMP_RADIUS, LEGACY_STAMPS } from './stamps.js?v=20';
 
 export const STEP = 1000 / 30;
 export const SWEEP_RADIUS = .112;
 const SPARK_TRAIL_FRAMES = 108;
+const SPARK_SPACING = .044;
 const DT = STEP / 1000;
 const MAX_BALLS = 16;
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
@@ -443,7 +444,7 @@ export class World {
     if (!this.magic) return;
     let stroke = this.sparklers.get(id);
     if (!stroke) {
-      stroke = { ...point, points: [{ ...point, distance: 0, frame: this.frame }], distance: 0 };
+      stroke = { ...point, points: [{ ...point, distance: 0, frame: this.frame }], distance: 0, unfinishedSparks: 0 };
       this.sparklers.set(id, stroke);
       this.lightTrails.push(stroke);
       this.onSound?.('spark', .43);
@@ -458,10 +459,11 @@ export class World {
     stroke.distance += delta;
     Object.assign(stroke, { x, y });
     stroke.points.push({ x, y, distance: stroke.distance, frame: this.frame });
-    if (stroke.points.length > 220) stroke.points.shift();
-    const count = Math.min(8, Math.max(1, Math.round(delta * 13)));
-    for (let i = 1; i <= count; i++) {
-      const t = i / count;
+    const first = SPARK_SPACING - stroke.unfinishedSparks;
+    stroke.unfinishedSparks = (stroke.unfinishedSparks + delta) % SPARK_SPACING;
+    const count = Math.min(12, 1 + Math.floor((delta - first) / SPARK_SPACING));
+    for (let i = 0; i < count; i++) {
+      const t = (first + i * SPARK_SPACING) / delta;
       this.spark({ x: mix(from.x, x, t), y: mix(from.y, y, t) });
     }
     this.onSound?.('spark', clamp(.49 + delta * 2));
@@ -490,24 +492,31 @@ export class World {
       });
       const head = path.at(-1);
       const headAge = this.frame - head.frame;
-      for (let i = 1; i < path.length; i++) {
-        const a = path[i - 1], b = path[i];
-        const age = clamp(1 - (this.frame - b.frame) / SPARK_TRAIL_FRAMES);
-        const distance = head.distance - b.distance;
-        const alpha = age ** 1.7 * (.51 + .49 * Math.exp(-distance * 2.5));
-        if (alpha < .012) continue;
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.strokeStyle = 'rgba(194,108,29,' + alpha * .28 + ')';
-        ctx.lineWidth = (7.1 + (1 - age) * 4.6) * density;
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(238,158,43,' + alpha * .75 + ')';
-        ctx.lineWidth = 3.4 * density;
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,222,126,' + alpha * .98 + ')';
-        ctx.lineWidth = 1.55 * density;
-        ctx.stroke();
+      let from = 1;
+      let shade = 0;
+      for (let i = 1; i <= path.length; i++) {
+        const point = path[i];
+        const age = point ? clamp(1 - (this.frame - point.frame) / SPARK_TRAIL_FRAMES) : 0;
+        const distance = point ? head.distance - point.distance : 0;
+        const band = Math.round(age ** 1.7 * (.51 + .49 * Math.exp(-distance * 2.5)) * 22);
+        if (band === shade) continue;
+        if (shade > 0) {
+          const alpha = shade / 22;
+          ctx.beginPath();
+          ctx.moveTo(path[from - 1].x, path[from - 1].y);
+          for (let n = from; n < i; n++) ctx.lineTo(path[n].x, path[n].y);
+          ctx.strokeStyle = 'rgba(194,108,29,' + alpha * .28 + ')';
+          ctx.lineWidth = (10.5 - alpha * 3.4) * density;
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(238,158,43,' + alpha * .75 + ')';
+          ctx.lineWidth = 3.4 * density;
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255,222,126,' + alpha * .98 + ')';
+          ctx.lineWidth = 1.55 * density;
+          ctx.stroke();
+        }
+        from = i;
+        shade = band;
       }
 
       const lit = active.has(trail);
